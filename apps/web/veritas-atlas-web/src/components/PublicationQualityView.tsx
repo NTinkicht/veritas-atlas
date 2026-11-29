@@ -72,6 +72,15 @@ export function PublicationQualityResult({ state, signInHref }: { state: Quality
           </tr>
         </tbody>
       </table>
+      <table>
+        <caption>Published revisions disclosing a contradiction</caption>
+        <tbody>
+          <tr>
+            <th scope="row">With at least one contradiction disclosure</th>
+            <td>{q.publishedDisclosingContradiction}</td>
+          </tr>
+        </tbody>
+      </table>
       <p className="notice-card" role="note">
         Read-only counts for your organization only. A revision can count under more than one reason.
       </p>
