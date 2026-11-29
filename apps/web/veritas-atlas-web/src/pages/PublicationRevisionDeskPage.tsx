@@ -177,7 +177,7 @@ export function PublicationRevisionDeskPage() {
       {view.kind === "loaded" ? (
         <PublicationVisibilityForm key={`${view.data.id}:${view.data.factsVersion}`} revision={view.data} onSave={saveVisibility} signInHref={signInHref} />
       ) : null}
-      {view.kind === "loaded" ? <PublicationDecisionsPanel key={`d:${view.data.id}`} revisionId={view.data.id} signInHref={signInHref} /> : null}
+      {view.kind === "loaded" ? <PublicationDecisionsPanel key={`d:${view.data.id}`} revisionId={view.data.id} refreshKey={view.data.version} signInHref={signInHref} /> : null}
       {view.kind === "loaded" ? <PublicationCommentsPanel key={view.data.id} revisionId={view.data.id} signInHref={signInHref} /> : null}
     </AppSurface>
   );

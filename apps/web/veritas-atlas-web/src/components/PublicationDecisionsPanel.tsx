@@ -4,9 +4,10 @@ import { classifyDecisionFailure, listDecisions, type DecisionFailure, type Revi
 // VER-P1-02 (#420): read-only tracked editorial decision history of one publication revision.
 // Values render as text. Mount with key={revisionId} so a late response for another revision is dropped.
 
-type Props = { revisionId: string; signInHref: string };
+// refreshKey (the revision lifecycle version) refetches after a transition without remounting.
+type Props = { revisionId: string; refreshKey?: number; signInHref: string };
 
-export function PublicationDecisionsPanel({ revisionId, signInHref }: Props) {
+export function PublicationDecisionsPanel({ revisionId, refreshKey = 0, signInHref }: Props) {
   const [items, setItems] = useState<RevisionDecision[] | null>(null);
   const [failure, setFailure] = useState<DecisionFailure | null>(null);
   const [reloads, setReloads] = useState(0);
@@ -21,7 +22,7 @@ export function PublicationDecisionsPanel({ revisionId, signInHref }: Props) {
     return () => {
       active.current = false;
     };
-  }, [revisionId, reloads]);
+  }, [revisionId, refreshKey, reloads]);
 
   return (
     <section className="panel" aria-label="Editorial decisions">

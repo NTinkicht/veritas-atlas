@@ -48,6 +48,18 @@ describe("PublicationRevisionDeskPage visibility save", () => {
     await screen.findByText("Draft to Submitted", { exact: false });
     expect(api.listDecisions).toHaveBeenCalledWith(A.id);
   });
+  it("refetches the decision history when the reload brings a newer lifecycle version", async () => {
+    const later = { ...A, version: 4 };
+    api.setVisibility.mockResolvedValue({ replayed: false, revision: later });
+    api.listDecisions.mockResolvedValueOnce([]).mockResolvedValueOnce([{ version: 4, action: "approve", fromState: "Submitted", toState: "Approved", actor: "reviewer.two", actorRole: "Reviewer", occurredAtUtc: "2026-11-16T10:00:00Z" }]);
+    setup();
+    await open(A);
+    await screen.findByText("This revision has no recorded decisions.");
+    api.getRevision.mockResolvedValueOnce(later);
+    save();
+    await screen.findByText("Submitted to Approved", { exact: false });
+    expect(api.listDecisions).toHaveBeenCalledTimes(2);
+  });
   it("keeps an unsent comment draft across the same-revision reload after a save", async () => {
     api.setVisibility.mockResolvedValue({ replayed: false, revision: A });
     setup();
