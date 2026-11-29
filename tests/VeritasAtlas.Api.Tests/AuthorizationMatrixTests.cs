@@ -268,6 +268,7 @@ public sealed class AuthorizationMatrixTests
         "GET api/v1/tenant-publication-revisions/{id:guid}/comments | denied: admin,intruder",
         "GET api/v1/tenant-publication-revisions/{id:guid}/reviewer | denied: admin,intruder",
         "GET api/v1/tenant-quality/publications | denied: admin,intruder",
+        "GET api/v1/tenant-quality/retrieval | denied: operator,analyst,reviewer,publisher,intruder",
         "GET api/v1/tenant-raw-retrievals | denied: operator,analyst,reviewer,publisher,intruder",
         "GET api/v1/tenant-raw-retrievals/{id:guid} | denied: operator,analyst,reviewer,publisher,intruder",
         "GET api/v1/tenant-sources | denied: intruder",

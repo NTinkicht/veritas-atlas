@@ -55,4 +55,41 @@ public sealed class EfTenantQualitySummaryStore : ITenantQualitySummaryStore
         return new TenantPublicationQualitySummary(
             asOfUtc, byState.Values.Sum(), byState, attention, notCurrent, superseded, expired);
     }
+
+    // Stored (wire) spellings of FetchFailureClass, as written by EfTenantFetchAttemptLedger.
+    private static readonly string[] FailureClassWireNames =
+        ["network", "timeout", "http_status", "size_limit", "policy_denied"];
+
+    /// <summary>Trailing window, in days, of the retrieval reliability counts.</summary>
+    public const int ReliabilityWindowDays = 30;
+
+    public async Task<TenantRetrievalReliabilitySummary> GetRetrievalReliabilityAsync(
+        Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken)
+    {
+        if (tenantId == Guid.Empty) throw new ArgumentException("A tenant is required.", nameof(tenantId));
+
+        var windowStart = asOfUtc.AddDays(-ReliabilityWindowDays);
+        var succeededName = "succeeded";
+        var failedName = "failed";
+
+        // One repeatable-read snapshot so total, succeeded, failed and the per-class split always agree.
+        await using var transaction = await _db.Database.BeginTransactionAsync(
+            IsolationLevel.RepeatableRead, cancellationToken);
+
+        var grouped = await _db.TenantFetchAttempts.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.AttemptedAtUtc > windowStart && x.AttemptedAtUtc <= asOfUtc)
+            .GroupBy(x => new { x.Outcome, x.FailureClass })
+            .Select(g => new { g.Key.Outcome, g.Key.FailureClass, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        var succeeded = grouped.Where(g => g.Outcome == succeededName).Sum(g => g.Count);
+        var failedRows = grouped.Where(g => g.Outcome == failedName).ToList();
+        var byClass = FailureClassWireNames.ToDictionary(
+            name => name, name => failedRows.Where(g => g.FailureClass == name).Sum(g => g.Count));
+
+        return new TenantRetrievalReliabilitySummary(
+            asOfUtc, windowStart, succeeded + failedRows.Sum(g => g.Count), succeeded, failedRows.Sum(g => g.Count), byClass);
+    }
 }

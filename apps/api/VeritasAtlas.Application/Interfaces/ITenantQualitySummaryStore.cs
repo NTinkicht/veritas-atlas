@@ -9,6 +9,10 @@ public interface ITenantQualitySummaryStore
 {
     Task<TenantPublicationQualitySummary> GetPublicationSummaryAsync(
         Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken);
+
+    /// <summary>VER-P1-06 slice 3: fetch-attempt outcome counts for the trailing window ending at <paramref name="asOfUtc"/>.</summary>
+    Task<TenantRetrievalReliabilitySummary> GetRetrievalReliabilityAsync(
+        Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -24,3 +28,16 @@ public sealed record TenantPublicationQualitySummary(
     int PublishedEvidenceNotCurrent,
     int PublishedSuperseded,
     int PublishedExpired);
+
+/// <summary>
+/// Fetch attempts whose <c>AttemptedAtUtc</c> falls in (<paramref name="WindowStartUtc"/>, <paramref name="AsOfUtc"/>].
+/// <paramref name="FailedByClass"/> always holds every failure class (zero when absent). Counts only: no source
+/// ids, URIs or attempt keys.
+/// </summary>
+public sealed record TenantRetrievalReliabilitySummary(
+    DateTime AsOfUtc,
+    DateTime WindowStartUtc,
+    int TotalAttempts,
+    int Succeeded,
+    int Failed,
+    IReadOnlyDictionary<string, int> FailedByClass);
