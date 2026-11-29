@@ -28,6 +28,7 @@ test until the pinned matrix and this document are updated together.
 
 query -> evidence -> claims -> review -> publication:
 
+- Quality counts (`GET tenant-quality/publications`, VER-P1-06 slice 1): every lifecycle role may read tenant-scoped revision counts by state and the number of Published revisions whose evidence is not Current, superseded or expired; the response carries counts only, never ids or text, and never another tenant's rows.
 - Publication comments (add, list): every lifecycle role (operator, analyst, reviewer, publisher) may add and read, matching who can already read the revision; the history is append-only and tenant-internal (never served to the public reader), a retried add with the same client key is idempotent, and comments never change what any role may do in the lifecycle.
 - Publication reviewer assignment (assign, clear, get): only a publisher may write, every lifecycle role may read; the revision author cannot be assigned, a decided revision (Approved, Published, Withdrawn) refuses changes, and the assignment never changes what any role may do in the lifecycle.
 - Investigation folder (set, clear, get): operator and analyst may write, every known workflow role may read; one private folder per subject, and an investigation the caller cannot see answers 404.
@@ -75,6 +76,7 @@ Source of truth is the test; this table is generated from it.
 | `POST tenant-publication-revisions/{id:guid}/comments` | admin, intruder |
 | `DELETE tenant-publication-revisions/{id:guid}/reviewer` | operator, analyst, reviewer, admin, intruder |
 | `PUT tenant-publication-revisions/{id:guid}/reviewer` | operator, analyst, reviewer, admin, intruder |
+| `GET tenant-quality/publications` | admin, intruder |
 | `GET tenant-raw-retrievals` | operator, analyst, reviewer, publisher, intruder |
 | `GET tenant-raw-retrievals/{id:guid}` | operator, analyst, reviewer, publisher, intruder |
 | `POST actions/seed/lifecycle` | analyst, intruder |

@@ -93,6 +93,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ITenantInvestigationFolderStore, EfTenantInvestigationFolderStore>();
         services.AddScoped<ITenantPublicationReviewerAssignmentStore, EfTenantPublicationReviewerAssignmentStore>();
         services.AddScoped<ITenantPublicationCommentStore, EfTenantPublicationCommentStore>();
+        services.AddScoped<ITenantQualitySummaryStore, EfTenantQualitySummaryStore>();
         services.AddScoped<ITenantSavedSearchStore, EfTenantSavedSearchStore>();
         services.AddScoped<ITenantInvestigationShareStore, EfTenantInvestigationShareStore>();
         services.AddSingleton<ISourceFreshnessPolicyResolver, FailClosedSourceFreshnessPolicyResolver>();
