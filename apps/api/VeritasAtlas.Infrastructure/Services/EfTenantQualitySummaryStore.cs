@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using VeritasAtlas.Application.Interfaces;
 using VeritasAtlas.Domain.Provenance;
@@ -23,6 +24,13 @@ public sealed class EfTenantQualitySummaryStore : ITenantQualitySummaryStore
     {
         if (tenantId == Guid.Empty) throw new ArgumentException("A tenant is required.", nameof(tenantId));
 
+        // All five aggregates must come from ONE snapshot: publishers change revisions concurrently, and separate
+        // READ COMMITTED statements could otherwise disagree (e.g. attention=1 while byState.Published=0). A
+        // repeatable-read transaction pins a single MVCC snapshot at its first query; it is read-only, so it takes no
+        // row locks and never blocks writers. Any failure propagates (fail closed) and the transaction rolls back.
+        await using var transaction = await _db.Database.BeginTransactionAsync(
+            IsolationLevel.RepeatableRead, cancellationToken);
+
         var published = nameof(LifecycleState.Published);
         var counts = await _db.TenantPublicationRevisions.AsNoTracking()
             .Where(x => x.TenantId == tenantId)
@@ -41,6 +49,8 @@ public sealed class EfTenantQualitySummaryStore : ITenantQualitySummaryStore
         var attention = await live.CountAsync(
             x => x.EvidenceCurrency != "Current" || x.Superseded || (x.ExpiresAtUtc != null && x.ExpiresAtUtc <= asOfUtc),
             cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
 
         return new TenantPublicationQualitySummary(
             asOfUtc, byState.Values.Sum(), byState, attention, notCurrent, superseded, expired);

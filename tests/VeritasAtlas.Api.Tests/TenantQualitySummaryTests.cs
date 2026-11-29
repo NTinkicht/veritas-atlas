@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -5,6 +6,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using VeritasAtlas.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Npgsql;
@@ -133,6 +136,69 @@ public sealed class TenantQualitySummaryTests
         var text = await (await TenantInvestigationEvidenceItemTests.Send(client, HttpMethod.Get, Route, Token("publisher", TenantA)))
             .Content.ReadAsStringAsync();
         Assert.IsFalse(text.Contains(Digest) || text.Contains("synthetic-author"), text);
+    }
+
+    [TestMethod]
+    public async Task AllCountsComeFromOneSnapshotEvenWhenAPublisherCommitsMidSummaryOverRealPostgres()
+    {
+        if (Database() is not { } cs) return;
+        await TenantInvestigationEvidenceItemTests.ResetAsync(cs);
+
+        var stale = Revision(TenantA, "Published", currency: "NonCurrent");
+        await using (var seed = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs)))
+        {
+            await seed.Database.OpenConnectionAsync();
+            await seed.Database.ExecuteSqlRawAsync(
+                "SET session_replication_role = replica; " +
+                "ALTER TABLE tenant_publication_revisions DROP CONSTRAINT IF EXISTS ck_tenant_publication_revisions_facts_restrictive");
+            seed.TenantPublicationRevisions.Add(stale);
+            await seed.SaveChangesAsync();
+        }
+
+        // After the store's first query returns, a concurrent publisher (separate connection) withdraws the revision
+        // and commits. Per-statement READ COMMITTED reads would then see Published=1 but attention=0.
+        var interceptor = new ConcurrentWithdrawInterceptor(cs, stale.Id);
+        var options = new DbContextOptionsBuilder<VeritasAtlasDbContext>().UseNpgsql(cs).AddInterceptors(interceptor).Options;
+        await using var db = new VeritasAtlasDbContext(options);
+        var summary = await new EfTenantQualitySummaryStore(db)
+            .GetPublicationSummaryAsync(TenantA, DateTime.UtcNow, CancellationToken.None);
+
+        Assert.IsTrue(interceptor.Fired, "the concurrent commit must have happened mid-summary");
+        Assert.AreEqual(1, summary.ByState["Published"]);
+        Assert.AreEqual(0, summary.ByState["Withdrawn"]);
+        Assert.AreEqual(1, summary.PublishedNeedingAttention, "attention must come from the same snapshot as byState");
+        Assert.AreEqual(1, summary.PublishedEvidenceNotCurrent);
+
+        // The commit is real: a fresh summary now reflects it consistently.
+        await using var after = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+        var fresh = await new EfTenantQualitySummaryStore(after)
+            .GetPublicationSummaryAsync(TenantA, DateTime.UtcNow, CancellationToken.None);
+        Assert.AreEqual(0, fresh.ByState["Published"]);
+        Assert.AreEqual(1, fresh.ByState["Withdrawn"]);
+        Assert.AreEqual(0, fresh.PublishedNeedingAttention);
+    }
+
+    private sealed class ConcurrentWithdrawInterceptor(string connectionString, Guid revisionId) : DbCommandInterceptor
+    {
+        private int _fired;
+        public bool Fired => _fired == 1;
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref _fired, 1) == 0)
+            {
+                await using var other = new NpgsqlConnection(connectionString);
+                await other.OpenAsync(cancellationToken);
+                await using var update = new NpgsqlCommand(
+                    "SET session_replication_role = replica; UPDATE tenant_publication_revisions SET state = 'Withdrawn' WHERE id = @id",
+                    other);
+                update.Parameters.AddWithValue("id", revisionId);
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            return result;
+        }
     }
 
     private static TenantPublicationRevision Revision(
