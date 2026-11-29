@@ -15,6 +15,7 @@ const good = {
   publishedEvidenceNotCurrent: 2,
   publishedSuperseded: 1,
   publishedExpired: 1,
+  publishedDisclosingContradiction: 2,
 };
 
 describe("publication quality parsing", () => {
@@ -22,6 +23,7 @@ describe("publication quality parsing", () => {
     const q = parsePublicationQuality(good);
     expect(q.byState.Published).toBe(5);
     expect(q.publishedNeedingAttention).toBe(3);
+    expect(q.publishedDisclosingContradiction).toBe(2);
     expect(Object.keys(q.byState)).toEqual([...LIFECYCLE_STATES]);
   });
 
@@ -34,6 +36,7 @@ describe("publication quality parsing", () => {
       publishedEvidenceNotCurrent: 0,
       publishedSuperseded: 0,
       publishedExpired: 0,
+      publishedDisclosingContradiction: 0,
     };
     expect(parsePublicationQuality(zero).totalRevisions).toBe(0);
   });
@@ -52,6 +55,10 @@ describe("publication quality parsing", () => {
     ["string count", { ...good, publishedSuperseded: "1" }],
     ["total disagrees with states", { ...good, totalRevisions: 12 }],
     ["attention exceeds published", { ...good, publishedNeedingAttention: 6, publishedEvidenceNotCurrent: 6 }],
+    ["disclosure count missing", { ...good, publishedDisclosingContradiction: undefined }],
+    ["disclosure count negative", { ...good, publishedDisclosingContradiction: -1 }],
+    ["disclosure count fractional", { ...good, publishedDisclosingContradiction: 0.5 }],
+    ["disclosure count exceeds published", { ...good, publishedDisclosingContradiction: 6 }],
     ["attention below a component", { ...good, publishedNeedingAttention: 1 }],
   ])("rejects %s whole", (_n, body) => {
     expect(() => parsePublicationQuality(body)).toThrow(MalformedQualityResponse);

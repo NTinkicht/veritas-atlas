@@ -23,6 +23,7 @@ export type PublicationQuality = {
   publishedEvidenceNotCurrent: number;
   publishedSuperseded: number;
   publishedExpired: number;
+  publishedDisclosingContradiction: number;
 };
 
 export class MalformedQualityResponse extends Error {
@@ -58,6 +59,10 @@ export function parsePublicationQuality(raw: unknown): PublicationQuality {
   const publishedEvidenceNotCurrent = count(r, "publishedEvidenceNotCurrent");
   const publishedSuperseded = count(r, "publishedSuperseded");
   const publishedExpired = count(r, "publishedExpired");
+  const publishedDisclosingContradiction = count(r, "publishedDisclosingContradiction");
+  if (publishedDisclosingContradiction > byState.Published) {
+    throw new MalformedQualityResponse("disclosing contradiction exceeds published");
+  }
   // Every attention figure is a subset of the Published revisions.
   for (const n of [publishedNeedingAttention, publishedEvidenceNotCurrent, publishedSuperseded, publishedExpired]) {
     if (n > byState.Published) throw new MalformedQualityResponse("attention exceeds published");
@@ -74,6 +79,7 @@ export function parsePublicationQuality(raw: unknown): PublicationQuality {
     publishedEvidenceNotCurrent,
     publishedSuperseded,
     publishedExpired,
+    publishedDisclosingContradiction,
   };
 }
 

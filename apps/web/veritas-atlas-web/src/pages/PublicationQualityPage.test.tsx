@@ -21,6 +21,7 @@ const quality: PublicationQuality = {
   publishedEvidenceNotCurrent: 2,
   publishedSuperseded: 1,
   publishedExpired: 1,
+  publishedDisclosingContradiction: 2,
 };
 
 const httpError = (status: number, message = "server text") => Object.assign(new Error(message), { status });
@@ -48,6 +49,8 @@ describe("PublicationQualityPage", () => {
     const attention = screen.getByRole("table", { name: /no longer be served as current/ });
     expect(within(attention).getByRole("row", { name: /Needing attention 3/ })).toBeTruthy();
     expect(within(attention).getByRole("row", { name: /Evidence not current 2/ })).toBeTruthy();
+    const disclosing = screen.getByRole("table", { name: "Published revisions disclosing a contradiction" });
+    expect(within(disclosing).getByRole("row", { name: /contradiction disclosure 2/ })).toBeTruthy();
     expect(screen.getByRole("note").textContent).toContain("Read-only");
   });
 
