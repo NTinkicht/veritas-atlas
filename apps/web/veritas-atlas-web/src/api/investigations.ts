@@ -78,6 +78,82 @@ function toInvestigation(r: Record<string, unknown>, i: number): Investigation {
   };
 }
 
+/** Mirrors TenantInvestigationEvidenceLimits.MaxBatchSize on the server. */
+export const EVIDENCE_BATCH_MAX = 50;
+
+export type BatchEntry = { evidenceVerificationId: string; note: string };
+export type BatchLineResult = { entries: BatchEntry[]; errors: string[] };
+
+/**
+ * VER-P1-01: parses "<verification id>[ <note>]" lines (blank lines ignored) with the same rules the server
+ * enforces: 1-50 entries, each id a non-nil GUID and unique within the batch, note per the single-collect rule.
+ * Any error means nothing may be sent; messages carry the 1-based line number.
+ */
+export function parseBatchLines(text: string): BatchLineResult {
+  const entries: BatchEntry[] = [];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  let lines = 0;
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (line.trim().length === 0) return;
+    lines += 1;
+    const match = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(line);
+    const id = match?.[1] ?? "";
+    const note = (match?.[2] ?? "").trim();
+    const n = index + 1;
+    if (!isValidVerificationId(id)) errors.push(`Line ${n}: the verified evidence id is not valid.`);
+    else if (seen.has(id.toLowerCase())) errors.push(`Line ${n}: this evidence id already appears earlier in the batch.`);
+    else if (!isValidEvidenceNote(note)) errors.push(`Line ${n}: the note must be 1-${EVIDENCE_NOTE_MAX_LENGTH} characters without control characters.`);
+    else {
+      seen.add(id.toLowerCase());
+      entries.push({ evidenceVerificationId: id, note });
+    }
+  });
+  if (lines === 0) errors.push("Enter at least one verified evidence id.");
+  if (lines > EVIDENCE_BATCH_MAX) errors.push(`A batch holds at most ${EVIDENCE_BATCH_MAX} entries.`);
+  return { entries, errors };
+}
+
+export type BatchCollectResult = { items: CollectedEvidenceItem[]; replayed: number };
+
+/**
+ * Imports verified evidence in one all-or-nothing, idempotent request. The response must hold exactly one item
+ * per requested id and nothing else, in this investigation; any deviation rejects the whole answer so the board
+ * never shows an item that was not asked for.
+ */
+export async function collectEvidenceBatch(investigationId: string, entries: BatchEntry[]): Promise<BatchCollectResult> {
+  if (entries.length < 1 || entries.length > EVIDENCE_BATCH_MAX) throw new MalformedInvestigationResponse("batch size is not valid");
+  const ids = new Set(entries.map((e) => e.evidenceVerificationId.toLowerCase()));
+  if (ids.size !== entries.length || entries.some((e) => !isValidVerificationId(e.evidenceVerificationId) || !isValidEvidenceNote(e.note))) {
+    throw new MalformedInvestigationResponse("batch entries are not valid");
+  }
+  const raw = await apiPost<unknown, { items: { evidenceVerificationId: string; note?: string }[] }>(
+    `${evidenceItemsPath(investigationId)}/batch`,
+    { items: entries.map((e) => (e.note.length > 0 ? { evidenceVerificationId: e.evidenceVerificationId, note: e.note } : { evidenceVerificationId: e.evidenceVerificationId })) },
+  );
+  const rows = typeof raw === "object" && raw !== null ? (raw as { items?: unknown }).items : undefined;
+  if (!Array.isArray(rows) || rows.length !== entries.length) throw new MalformedInvestigationResponse("batch answer size does not match");
+  const items: CollectedEvidenceItem[] = [];
+  let replayed = 0;
+  const returned = new Set<string>();
+  rows.forEach((row, i) => {
+    const entry = typeof row === "object" && row !== null ? (row as { item?: unknown; replayed?: unknown }) : null;
+    if (!entry || typeof entry.item !== "object" || entry.item === null || typeof entry.replayed !== "boolean") {
+      throw new MalformedInvestigationResponse(`batch entry ${i} is malformed`);
+    }
+    const record = entry.item as Record<string, unknown>;
+    const [item] = parseEvidenceItems({ items: [record] });
+    const key = item.evidenceVerificationId.toLowerCase();
+    if (guid(record, "investigationId", i).toLowerCase() !== investigationId.toLowerCase() || !ids.has(key) || returned.has(key)) {
+      throw new MalformedInvestigationResponse("batch answer does not match the request");
+    }
+    returned.add(key);
+    if (entry.replayed) replayed += 1;
+    items.push(item);
+  });
+  return { items, replayed };
+}
+
 export function parseInvestigations(raw: unknown): Investigation[] {
   return items(raw).map(toInvestigation);
 }

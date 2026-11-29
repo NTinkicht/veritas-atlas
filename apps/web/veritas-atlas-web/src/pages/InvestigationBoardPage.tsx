@@ -21,6 +21,7 @@ import {
   type Investigation,
 } from "../api/investigations";
 import { AppSurface } from "../components/AppSurface";
+import { BatchCollectEvidenceForm } from "../components/BatchCollectEvidenceForm";
 import { CollectEvidenceForm } from "../components/CollectEvidenceForm";
 import { InvestigationOrganizerPanel } from "../components/InvestigationOrganizerPanel";
 import { InvestigationSharesPanel } from "../components/InvestigationSharesPanel";
@@ -286,6 +287,9 @@ export function InvestigationBoardPage() {
       {selected ? <InvestigationOrganizerPanel investigation={selected} signInHref={signInHref} /> : null}
       {selected ? (
         <CollectEvidenceForm investigation={selected} ready={board.kind === "loaded"} signInHref={signInHref} onCollected={(item) => collected(selected.id, item)} />
+      ) : null}
+      {selected ? (
+        <BatchCollectEvidenceForm investigation={selected} ready={board.kind === "loaded"} signInHref={signInHref} onImported={(result) => result.items.forEach((item) => collected(selected.id, item))} />
       ) : null}
       {selected ? (
         <EvidenceBoard
