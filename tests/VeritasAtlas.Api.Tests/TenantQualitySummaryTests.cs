@@ -245,6 +245,10 @@ public sealed class TenantQualitySummaryTests
             return Task.FromResult(new TenantPublicationQualitySummary(
                 asOfUtc, 0, new Dictionary<string, int>(), 0, 0, 0, 0));
         }
+
+        public Task<TenantRetrievalReliabilitySummary> GetRetrievalReliabilityAsync(
+            Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("not under test");
     }
 
     private sealed class ApiFactory(string? connectionString = null, ITenantQualitySummaryStore? store = null)

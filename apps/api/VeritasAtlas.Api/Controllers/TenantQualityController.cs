@@ -11,7 +11,7 @@ namespace VeritasAtlas.Api.Controllers;
 /// read the counts because each can already read every revision; the response carries counts only.
 /// </summary>
 [ApiController]
-[Route("api/v1/tenant-quality/publications")]
+[Route("api/v1/tenant-quality")]
 public sealed class TenantQualityController : ControllerBase
 {
     private readonly ITenantQualitySummaryStore _store;
@@ -23,7 +23,7 @@ public sealed class TenantQualityController : ControllerBase
         _timeProvider = timeProvider;
     }
 
-    [HttpGet]
+    [HttpGet("publications")]
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
         if (TenantClaim.GetTenantId(User) is not { } tenantId)
@@ -39,6 +39,29 @@ public sealed class TenantQualityController : ControllerBase
         }
 
         var summary = await _store.GetPublicationSummaryAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+        return Ok(summary);
+    }
+
+    /// <summary>
+    /// VER-P1-06 slice 3: retrieval reliability counts for the trailing 30 days. Admin-only, the same gate as the
+    /// sibling fetch-attempt list: the tenant comes only from the signed token and a refusal never reaches the store.
+    /// </summary>
+    [HttpGet("retrieval")]
+    public async Task<IActionResult> GetRetrieval(CancellationToken cancellationToken)
+    {
+        if (TenantClaim.GetTenantId(User) is not { } tenantId)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "tenant_required", "The access token carries no valid organization tenant."));
+        }
+
+        if (!TenantAdminRole.IsSatisfiedBy(User))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "admin_required", "Only a tenant admin may read retrieval reliability counts."));
+        }
+
+        var summary = await _store.GetRetrievalReliabilityAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
         return Ok(summary);
     }
 }
