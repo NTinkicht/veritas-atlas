@@ -94,6 +94,13 @@ export function parsePublicPublication(raw: unknown): PublicPublication | null {
   return { id: p.id, freshnessLabel: p.freshnessLabel, humanReviewLabel: INDEPENDENTLY_REVIEWED, citations };
 }
 
+// VER-P1-05 (#424): same-origin-free download links for the server's JSON and accessible-HTML exports; null unless the id is a GUID.
+export function publicationExportUrls(id: string): { json: string; html: string } | null {
+  if (!GUID.test(id)) return null;
+  const base = `${API_BASE_URL}${PUBLIC_PUBLICATION_PATH}/${id.toLowerCase()}`;
+  return { json: `${base}/export`, html: `${base}/export.html` };
+}
+
 export async function getPublicPublication(id: string): Promise<PublicPublicationResult> {
   if (!GUID.test(id)) return { kind: "hidden" };
   try {

@@ -71,6 +71,31 @@ describe("PublicPublicationPage", () => {
     expect(getPublication).toHaveBeenCalledWith(ID_A);
   });
 
+  it("offers export links only once a publication is shown", async () => {
+    const d = deferred();
+    getPublication.mockReturnValueOnce(d.promise);
+    setup();
+    expect(screen.queryByRole("navigation", { name: "Download this publication" })).toBeNull();
+    await act(async () => d.resolve(pub(ID_A, "Alpha title")));
+    const nav = screen.getByRole("navigation", { name: "Download this publication" });
+    expect(Array.from(nav.querySelectorAll("a")).map((a) => a.getAttribute("href"))).toEqual([
+      `/api/v1/public/publications/${ID_A}/export`,
+      `/api/v1/public/publications/${ID_A}/export.html`,
+    ]);
+  });
+
+  it("offers no export links for hidden or error outcomes", async () => {
+    getPublication.mockResolvedValueOnce({ kind: "hidden" });
+    setup();
+    await screen.findByText(HIDDEN_MESSAGE);
+    expect(screen.queryByRole("navigation", { name: "Download this publication" })).toBeNull();
+    cleanup();
+    getPublication.mockResolvedValueOnce({ kind: "error" });
+    setup();
+    await screen.findByText(ERROR_MESSAGE);
+    expect(screen.queryByRole("navigation", { name: "Download this publication" })).toBeNull();
+  });
+
   it("shows only the generic unavailable message for a hidden publication", async () => {
     getPublication.mockResolvedValueOnce({ kind: "hidden" });
     setup();
