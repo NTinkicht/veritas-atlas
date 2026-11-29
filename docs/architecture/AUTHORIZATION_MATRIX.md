@@ -73,6 +73,7 @@ Source of truth is the test; this table is generated from it.
 | `GET tenant-publication-revisions` | admin, intruder |
 | `GET tenant-publication-revisions/{id:guid}` | admin, intruder |
 | `GET tenant-publication-revisions/{id:guid}/comments` | admin, intruder |
+| `GET tenant-publication-revisions/{id:guid}/decisions` | admin, intruder |
 | `GET tenant-publication-revisions/{id:guid}/reviewer` | admin, intruder |
 | `POST tenant-publication-revisions/{id:guid}/comments` | admin, intruder |
 | `DELETE tenant-publication-revisions/{id:guid}/reviewer` | operator, analyst, reviewer, admin, intruder |
