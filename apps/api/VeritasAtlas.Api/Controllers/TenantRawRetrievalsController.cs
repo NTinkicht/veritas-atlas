@@ -62,6 +62,40 @@ public sealed class TenantRawRetrievalsController : ControllerBase
             .ToList());
     }
 
+    /// <summary>
+    /// VER-P1-03 (#426): read-only deterministic revision status of one source from its newest stored
+    /// retrievals. Same fail-closed gate as <see cref="List"/>; unknown or another tenant's source answers
+    /// <c>none</c>, never an existence signal. Digests only: no bytes, URI or idempotency key.
+    /// </summary>
+    [HttpGet("revision-status")]
+    public async Task<IActionResult> RevisionStatus([FromQuery] Guid sourceId, CancellationToken cancellationToken)
+    {
+        if (TenantClaim.GetTenantId(User) is not { } tenantId)
+            return Error(StatusCodes.Status403Forbidden, "tenant_required",
+                "The access token carries no valid organization tenant.");
+
+        var actor = User.FindFirstValue(ClaimTypes.Name);
+        if (string.IsNullOrWhiteSpace(actor)
+            || actor.Length > TenantAuditEventLimits.MaxSubjectLength
+            || actor.Any(char.IsControl))
+            return Error(StatusCodes.Status403Forbidden, "actor_required",
+                "The access token carries no usable subject name.");
+
+        if (!TenantAdminRole.IsSatisfiedBy(User))
+            return Error(StatusCodes.Status403Forbidden, "admin_required",
+                "Only a tenant admin may read source revision status.");
+
+        if (sourceId == Guid.Empty)
+            return Error(StatusCodes.Status400BadRequest, "source_id_required",
+                "A non-empty sourceId query parameter is required.");
+
+        var rows = await _ledger.ListForSourceAsync(tenantId, sourceId, MaxListed, cancellationToken);
+        var change = SourceRevisionChangeDetector.Detect(rows);
+        return Ok(new SourceRevisionStatusResponse(
+            sourceId, change.Status.ToString().ToLowerInvariant(), change.LatestRetrievalId, change.LatestSha256,
+            change.PreviousRetrievalId, change.PreviousSha256, change.DigestTransitions));
+    }
+
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
     {
@@ -102,3 +136,12 @@ public sealed record RawRetrievalResponse(
     long ByteLength,
     DateTime RetrievedAtUtc,
     DateTime CreatedAtUtc);
+
+public sealed record SourceRevisionStatusResponse(
+    Guid SourceId,
+    string Status,
+    Guid? LatestRetrievalId,
+    string? LatestSha256,
+    Guid? PreviousRetrievalId,
+    string? PreviousSha256,
+    int DigestTransitions);
