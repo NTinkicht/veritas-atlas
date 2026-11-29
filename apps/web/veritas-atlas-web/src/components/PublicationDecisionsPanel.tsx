@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { classifyDecisionFailure, listDecisions, type DecisionFailure, type RevisionDecision } from "../api/publicationDecisions";
 
 // VER-P1-02 (#420): read-only tracked editorial decision history of one publication revision.
@@ -11,16 +11,22 @@ export function PublicationDecisionsPanel({ revisionId, refreshKey = 0, signInHr
   const [items, setItems] = useState<RevisionDecision[] | null>(null);
   const [failure, setFailure] = useState<DecisionFailure | null>(null);
   const [reloads, setReloads] = useState(0);
-  const active = useRef(true);
 
   useEffect(() => {
-    active.current = true;
+    // Effect-local flag: a response from an earlier request can never overwrite a newer one.
+    let cancelled = false;
     listDecisions(revisionId).then(
-      (data) => active.current && setItems(data),
-      (error) => active.current && setFailure(classifyDecisionFailure(error, navigator.onLine)),
+      (data) => {
+        if (cancelled) return;
+        setItems(data);
+        setFailure(null);
+      },
+      (error) => {
+        if (!cancelled) setFailure(classifyDecisionFailure(error, navigator.onLine));
+      },
     );
     return () => {
-      active.current = false;
+      cancelled = true;
     };
   }, [revisionId, refreshKey, reloads]);
 

@@ -75,4 +75,37 @@ describe("PublicationDecisionsPanel", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText("analyst.one", { exact: false })).toBeNull();
   });
+
+  it("ignores an older response that arrives after a newer refresh", async () => {
+    let finishOld!: (v: unknown) => void;
+    api.listDecisions.mockImplementationOnce(() => new Promise((res) => { finishOld = res; })).mockResolvedValueOnce([d2]);
+    const { rerender } = render(<PublicationDecisionsPanel revisionId={REV} refreshKey={1} signInHref="/login" />);
+    rerender(<PublicationDecisionsPanel revisionId={REV} refreshKey={2} signInHref="/login" />);
+    await screen.findByText("reviewer.two", { exact: false });
+    finishOld([d1]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("analyst.one", { exact: false })).toBeNull();
+    expect(screen.getByText("reviewer.two", { exact: false })).toBeTruthy();
+  });
+
+  it("ignores an older rejection after a newer refresh succeeded", async () => {
+    let failOld!: (e: unknown) => void;
+    api.listDecisions.mockImplementationOnce(() => new Promise((_, rej) => { failOld = rej; })).mockResolvedValueOnce([d2]);
+    const { rerender } = render(<PublicationDecisionsPanel revisionId={REV} refreshKey={1} signInHref="/login" />);
+    rerender(<PublicationDecisionsPanel revisionId={REV} refreshKey={2} signInHref="/login" />);
+    await screen.findByText("reviewer.two", { exact: false });
+    failOld({ status: 500 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("reviewer.two", { exact: false })).toBeTruthy();
+  });
+
+  it("clears an earlier failure when a refresh succeeds", async () => {
+    api.listDecisions.mockRejectedValueOnce({ status: 500 }).mockResolvedValueOnce([d2]);
+    const { rerender } = render(<PublicationDecisionsPanel revisionId={REV} refreshKey={1} signInHref="/login" />);
+    await screen.findByRole("alert");
+    rerender(<PublicationDecisionsPanel revisionId={REV} refreshKey={2} signInHref="/login" />);
+    await screen.findByText("reviewer.two", { exact: false });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
