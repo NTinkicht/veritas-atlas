@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { getPublicPublication } from "../api/publicPublication";
+import { PublicationExportLinks } from "../components/PublicationExportLinks";
 import { PublicReaderView, type PublicReaderState } from "../components/PublicReaderView";
 
 export function PublicPublicationPage() {
@@ -24,6 +25,7 @@ function PublicPublicationLoader({ id }: { id: string }) {
   return (
     <main style={{ maxWidth: 720, margin: "0 auto", padding: 16 }}>
       <PublicReaderView state={state} />
+      {state.kind === "ok" ? <PublicationExportLinks id={state.publication.id} /> : null}
     </main>
   );
 }
