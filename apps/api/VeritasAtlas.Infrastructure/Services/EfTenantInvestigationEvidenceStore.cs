@@ -165,6 +165,13 @@ public sealed class EfTenantInvestigationEvidenceStore : ITenantInvestigationEvi
             return new EvidenceItemBatchResult(EvidenceItemCollectOutcome.InvestigationNotFound, null, null);
         }
 
+        // Serialize batches per investigation so overlapping batches cannot insert the same new entries
+        // in opposite order (40P01). Early returns roll the transaction back; the lock is released either way.
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        var lockKey = $"investigation_evidence_batch:{tenantId:D}:{investigationId:D}";
+        await _db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", cancellationToken);
+
         if (await InvestigationStateQueries.IsClosedAsync(_db, tenantId, investigationId, cancellationToken))
         {
             return new EvidenceItemBatchResult(EvidenceItemCollectOutcome.InvestigationClosed, null, null);
@@ -236,6 +243,7 @@ public sealed class EfTenantInvestigationEvidenceStore : ITenantInvestigationEvi
             await _db.SaveChangesAsync(cancellationToken);
         }
 
+        await transaction.CommitAsync(cancellationToken);
         return new EvidenceItemBatchResult(EvidenceItemCollectOutcome.Collected, entries, null);
     }
 

@@ -253,6 +253,39 @@ public sealed class TenantInvestigationEvidenceBatchTests
         Assert.AreEqual(1, results.SelectMany(r => r.Entries!).Count(e => !e.Replayed && e.Item.EvidenceVerificationId == v1));
     }
 
+    [TestMethod]
+    public async Task RepeatedOverlappingBatchRoundsNeverDeadlockOverRealPostgres()
+    {
+        if (Database() is not { } cs) return;
+        await TenantInvestigationEvidenceItemTests.ResetAsync(cs);
+        await using var seed = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+        var verifications = new List<Guid>();
+        for (var i = 0; i < 4; i++)
+        {
+            verifications.Add(await TenantInvestigationEvidenceItemTests.SeedVerifiedAsync(seed, TenantA, $"s{i}"));
+        }
+
+        var store = new EfTenantInvestigationStore(seed, TimeProvider.System);
+        for (var round = 0; round < 12; round++)
+        {
+            var inv = (await store.CreateAsync(
+                TenantA, new InvestigationInput($"k{round}", "T", "synthetic"), CancellationToken.None)).Investigation!.Id;
+
+            async Task<EvidenceItemBatchResult> Run(Guid[] ids)
+            {
+                await using var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+                return await new EfTenantInvestigationEvidenceStore(db, TimeProvider.System).CollectBatchAsync(
+                    TenantA, inv, ids.Select(x => new EvidenceItemInput(x, null, "synthetic")).ToList(), CancellationToken.None);
+            }
+
+            var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i =>
+                Task.Run(() => Run(i % 2 == 0 ? verifications.ToArray() : verifications.AsEnumerable().Reverse().ToArray()))));
+            Assert.IsTrue(results.All(r => r.Outcome == EvidenceItemCollectOutcome.Collected), $"round {round}");
+            Assert.AreEqual(4, await seed.TenantInvestigationEvidenceItems.AsNoTracking().CountAsync(x => x.InvestigationId == inv));
+            Assert.AreEqual(4, results.SelectMany(r => r.Entries!).Count(e => !e.Replayed), $"each evidence collected once, round {round}");
+        }
+    }
+
     private sealed record Item(Guid Id, Guid InvestigationId, Guid EvidenceVerificationId, string? Note, string CollectedBySubject, DateTime CreatedAtUtc);
 
     private sealed record Entry(Item Item, bool Replayed);
