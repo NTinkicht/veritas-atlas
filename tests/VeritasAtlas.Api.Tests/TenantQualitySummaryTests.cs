@@ -106,31 +106,39 @@ public sealed class TenantQualitySummaryTests
                 Revision(TenantA, "Published", expires: now.AddDays(30)),              // not yet expired: healthy
                 Revision(TenantA, "Withdrawn", currency: "NonCurrent", superseded: true), // not published: never "attention"
                 Revision(TenantB, "Published", currency: "NonCurrent", superseded: true),
-                Revision(TenantB, "Draft"));
+                Revision(TenantB, "Draft"),
+                Revision(TenantA, "Published", citations: Cites(disclosure: "Sources disagree on the date.")),
+                Revision(TenantA, "Published", citations: Cites(disclosure: null, second: "Sources disagree.")),
+                Revision(TenantA, "Published", citations: Cites(disclosure: null)),   // null disclosure: not counted
+                Revision(TenantA, "Withdrawn", citations: Cites(disclosure: "Excluded: not published.")),
+                Revision(TenantB, "Published", citations: Cites(disclosure: "Other tenant.")));
             await db.SaveChangesAsync();
         }
 
         using var response = await TenantInvestigationEvidenceItemTests.Send(client, HttpMethod.Get, Route, Token("publisher", TenantA));
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.AreEqual(11, json.GetProperty("totalRevisions").GetInt32());
+        Assert.AreEqual(15, json.GetProperty("totalRevisions").GetInt32());
         var states = json.GetProperty("byState");
         Assert.AreEqual(2, states.GetProperty("Draft").GetInt32());
         Assert.AreEqual(1, states.GetProperty("Submitted").GetInt32());
         Assert.AreEqual(0, states.GetProperty("ChangesRequested").GetInt32());
         Assert.AreEqual(1, states.GetProperty("Approved").GetInt32());
-        Assert.AreEqual(5, states.GetProperty("Published").GetInt32());
-        Assert.AreEqual(2, states.GetProperty("Withdrawn").GetInt32());
+        Assert.AreEqual(8, states.GetProperty("Published").GetInt32());
+        Assert.AreEqual(3, states.GetProperty("Withdrawn").GetInt32());
         Assert.AreEqual(3, json.GetProperty("publishedNeedingAttention").GetInt32());
         Assert.AreEqual(2, json.GetProperty("publishedEvidenceNotCurrent").GetInt32());
         Assert.AreEqual(1, json.GetProperty("publishedSuperseded").GetInt32());
         Assert.AreEqual(1, json.GetProperty("publishedExpired").GetInt32());
+        Assert.AreEqual(2, json.GetProperty("publishedDisclosingContradiction").GetInt32(),
+            "only this tenant's Published revisions with a non-null contradiction disclosure on some citation");
 
         // Tenant B sees only its own two rows.
         using var other = await TenantInvestigationEvidenceItemTests.Send(client, HttpMethod.Get, Route, Token("operator", TenantB));
         var otherJson = await other.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.AreEqual(2, otherJson.GetProperty("totalRevisions").GetInt32());
+        Assert.AreEqual(3, otherJson.GetProperty("totalRevisions").GetInt32());
         Assert.AreEqual(1, otherJson.GetProperty("publishedNeedingAttention").GetInt32());
+        Assert.AreEqual(1, otherJson.GetProperty("publishedDisclosingContradiction").GetInt32());
 
         // The response carries counts only: no ids, authors or digests.
         var text = await (await TenantInvestigationEvidenceItemTests.Send(client, HttpMethod.Get, Route, Token("publisher", TenantA)))
@@ -202,7 +210,7 @@ public sealed class TenantQualitySummaryTests
     }
 
     private static TenantPublicationRevision Revision(
-        Guid tenant, string state, string currency = "Current", bool superseded = false, DateTime? expires = null) => new()
+        Guid tenant, string state, string currency = "Current", bool superseded = false, DateTime? expires = null, string? citations = null) => new()
     {
         TenantId = tenant,
         Id = Guid.NewGuid(),
@@ -214,8 +222,16 @@ public sealed class TenantQualitySummaryTests
         Version = 1,
         EvidenceCurrency = currency,
         Superseded = superseded,
-        ExpiresAtUtc = expires
+        ExpiresAtUtc = expires,
+        PublicCitationsJson = citations
     };
+
+    private static string Cites(string? disclosure, string? second = null)
+    {
+        static string One(string? d) => "{\"citationLabel\":\"[1]\",\"contradictionDisclosure\":" +
+            (d is null ? "null" : System.Text.Json.JsonSerializer.Serialize(d)) + "}";
+        return "[" + One(null) + (second is null ? "" : "," + One(second)) + (disclosure is null || second is not null ? "" : "," + One(disclosure)) + "]";
+    }
 
     private static string? Database()
     {

@@ -50,10 +50,19 @@ public sealed class EfTenantQualitySummaryStore : ITenantQualitySummaryStore
             x => x.EvidenceCurrency != "Current" || x.Superseded || (x.ExpiresAtUtc != null && x.ExpiresAtUtc <= asOfUtc),
             cancellationToken);
 
+        // Tenant and state are bound parameters; the jsonb path only tests whether a citation carries a disclosure string.
+        var disclosing = (await _db.Database.SqlQuery<int>(
+            $"""
+            SELECT count(*)::int AS "Value" FROM tenant_publication_revisions
+            WHERE tenant_id = {tenantId} AND state = {published}
+              AND public_citations IS NOT NULL
+              AND jsonb_path_exists(public_citations, '$[*] ? (@.contradictionDisclosure.type() == "string")')
+            """).ToListAsync(cancellationToken)).Single();
+
         await transaction.CommitAsync(cancellationToken);
 
         return new TenantPublicationQualitySummary(
-            asOfUtc, byState.Values.Sum(), byState, attention, notCurrent, superseded, expired);
+            asOfUtc, byState.Values.Sum(), byState, attention, notCurrent, superseded, expired, disclosing);
     }
 
     // Stored (wire) spellings of FetchFailureClass, as written by EfTenantFetchAttemptLedger.

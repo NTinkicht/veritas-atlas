@@ -19,6 +19,8 @@ public interface ITenantQualitySummaryStore
 /// <paramref name="ByState"/> always holds all six lifecycle states (zero when absent). A Published revision
 /// "needs attention" when its public-reader facts say it should no longer be served as current: its evidence is
 /// not Current, it is superseded, or its expiry has passed as of <paramref name="AsOfUtc"/>.
+/// <paramref name="PublishedDisclosingContradiction"/> counts Published revisions with at least one citation that
+/// carries a contradiction disclosure (VER-P1-06 slice 4); it is a count only.
 /// </summary>
 public sealed record TenantPublicationQualitySummary(
     DateTime AsOfUtc,
@@ -27,7 +29,8 @@ public sealed record TenantPublicationQualitySummary(
     int PublishedNeedingAttention,
     int PublishedEvidenceNotCurrent,
     int PublishedSuperseded,
-    int PublishedExpired);
+    int PublishedExpired,
+    int PublishedDisclosingContradiction = 0);
 
 /// <summary>
 /// Fetch attempts whose <c>AttemptedAtUtc</c> falls in (<paramref name="WindowStartUtc"/>, <paramref name="AsOfUtc"/>].
