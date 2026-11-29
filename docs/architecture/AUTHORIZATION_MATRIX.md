@@ -81,6 +81,7 @@ Source of truth is the test; this table is generated from it.
 | `GET tenant-quality/publications` | admin, intruder |
 | `GET tenant-quality/retrieval` | operator, analyst, reviewer, publisher, intruder |
 | `GET tenant-raw-retrievals` | operator, analyst, reviewer, publisher, intruder |
+| `GET tenant-raw-retrievals/revision-status` | operator, analyst, reviewer, publisher, intruder |
 | `GET tenant-raw-retrievals/{id:guid}` | operator, analyst, reviewer, publisher, intruder |
 | `POST actions/seed/lifecycle` | analyst, intruder |
 | `POST persistence/reset` | operator, analyst, reviewer, publisher, intruder |
