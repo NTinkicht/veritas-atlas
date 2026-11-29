@@ -7,7 +7,8 @@ import type { PublicationRevision } from "../api/publicationRevisions";
 import { PublicationRevisionDeskPage } from "./PublicationRevisionDeskPage";
 
 // SYNTHETIC fixtures only. Network-facing clients are mocked; the desk wiring is real.
-const api = vi.hoisted(() => ({ getRevision: vi.fn(), listRevisions: vi.fn(), setVisibility: vi.fn(), listComments: vi.fn() }));
+const api = vi.hoisted(() => ({ getRevision: vi.fn(), listRevisions: vi.fn(), setVisibility: vi.fn(), listComments: vi.fn(), listDecisions: vi.fn() }));
+vi.mock("../api/publicationDecisions", async (o) => ({ ...(await o<typeof import("../api/publicationDecisions")>()), listDecisions: api.listDecisions }));
 vi.mock("../api/publicationComments", async (o) => ({ ...(await o<typeof import("../api/publicationComments")>()), listComments: api.listComments }));
 vi.mock("../api/publicationRevisions", async (o) => ({ ...(await o<typeof import("../api/publicationRevisions")>()), getRevision: api.getRevision, listRevisions: api.listRevisions }));
 vi.mock("../api/publicationVisibility", async (o) => ({ ...(await o<typeof import("../api/publicationVisibility")>()), setVisibility: api.setVisibility }));
@@ -24,6 +25,7 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: "Save visi
 beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
   api.listComments.mockResolvedValue([]);
+  api.listDecisions.mockResolvedValue([]);
   api.listRevisions.mockResolvedValue({ items: [], nextAfterId: null });
   api.getRevision.mockImplementation(async (id: string) => (id === A.id ? A : B));
 });
@@ -38,6 +40,25 @@ describe("PublicationRevisionDeskPage visibility save", () => {
     save();
     expect((await screen.findByText("Public visibility saved by the server.")).textContent).toBeTruthy();
     expect(api.getRevision).toHaveBeenCalledTimes(2);
+  });
+  it("shows the decision history of the opened revision", async () => {
+    api.listDecisions.mockResolvedValue([{ version: 2, action: "submit", fromState: "Draft", toState: "Submitted", actor: "analyst.one", actorRole: "Submitter", occurredAtUtc: "2026-11-16T09:00:00Z" }]);
+    setup();
+    await open(A);
+    await screen.findByText("Draft to Submitted", { exact: false });
+    expect(api.listDecisions).toHaveBeenCalledWith(A.id);
+  });
+  it("refetches the decision history when the reload brings a newer lifecycle version", async () => {
+    const later = { ...A, version: 4 };
+    api.setVisibility.mockResolvedValue({ replayed: false, revision: later });
+    api.listDecisions.mockResolvedValueOnce([]).mockResolvedValueOnce([{ version: 4, action: "approve", fromState: "Submitted", toState: "Approved", actor: "reviewer.two", actorRole: "Reviewer", occurredAtUtc: "2026-11-16T10:00:00Z" }]);
+    setup();
+    await open(A);
+    await screen.findByText("This revision has no recorded decisions.");
+    api.getRevision.mockResolvedValueOnce(later);
+    save();
+    await screen.findByText("Submitted to Approved", { exact: false });
+    expect(api.listDecisions).toHaveBeenCalledTimes(2);
   });
   it("keeps an unsent comment draft across the same-revision reload after a save", async () => {
     api.setVisibility.mockResolvedValue({ replayed: false, revision: A });
