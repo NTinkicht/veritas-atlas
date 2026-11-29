@@ -51,6 +51,7 @@ import { AuthMePage } from "./pages/AuthMePage";
 import { Phase11AuthCenterPage } from "./pages/Phase11AuthCenterPage";
 import { RolePolicyPage } from "./pages/RolePolicyPage";
 import { AuditEventsPage } from "./pages/AuditEventsPage";
+import { PublicationQualityPage } from "./pages/PublicationQualityPage";
 import { AuditPersistencePage } from "./pages/AuditPersistencePage";
 import { Phase10HardeningCenterPage } from "./pages/Phase10HardeningCenterPage";
 import { WorkflowAuditPage } from "./pages/WorkflowAuditPage";
@@ -137,6 +138,7 @@ const allRoutes: RouteObject[] = [
   { path: "/claim-confidence", element: protect(<ClaimConfidencePage />) },
   { path: "/answer-report", element: protect(<AnswerReportPage />) },
   { path: "/audit-events", element: protect(<AuditEventsPage />) },
+  { path: "/publication-quality", element: protect(<PublicationQualityPage />) },
   { path: "/statement-classification", element: protect(<StatementClassificationPage />) },
   { path: "/claim-candidates", element: protect(<ClaimCandidatesPage />) },
   { path: "/citation-inspector", element: protect(<CitationInspectorPage />) },

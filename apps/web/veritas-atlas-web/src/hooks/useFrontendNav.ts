@@ -9,6 +9,7 @@ const NAV_LINKS = [
   { href: "/claim-confidence", label: "Claim Confidence" },
   { href: "/answer-report", label: "Source-backed Report" },
   { href: "/audit-events", label: "Audit Events" },
+  { href: "/publication-quality", label: "Publication Quality" },
   { href: "/statement-classification", label: "Statement Classification" },
   { href: "/claim-candidates", label: "Claim Candidates" },
   { href: "/sources", label: "Sources" },

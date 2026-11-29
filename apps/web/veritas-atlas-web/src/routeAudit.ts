@@ -16,6 +16,7 @@ const REAL: Record<string, string> = {
   "/claim-confidence": "/api/v1/tenant-claims/confidence",
   "/answer-report": "/api/v1/tenant-answers/compose",
   "/audit-events": "/api/v1/tenant-audit-events",
+  "/publication-quality": "/api/v1/tenant-quality/publications",
   "/statement-classification": "/api/v1/tenant-evidence/statement-classification",
   "/claim-candidates": "/api/v1/tenant-evidence/claim-candidates",
   "/sources": "/api/v1/tenant-sources",
