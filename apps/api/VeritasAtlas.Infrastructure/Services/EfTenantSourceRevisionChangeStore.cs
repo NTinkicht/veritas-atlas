@@ -1,0 +1,72 @@
+using Microsoft.EntityFrameworkCore;
+using VeritasAtlas.Application.Interfaces;
+using VeritasAtlas.Infrastructure.Persistence;
+
+namespace VeritasAtlas.Infrastructure.Services;
+
+/// <summary>
+/// PostgreSQL-backed changed-source discovery (VER-P1-03). Every query filters by the caller tenant first and reads
+/// metadata columns only (never <c>RawBytes</c>). Status is decided by the same pure
+/// <see cref="SourceRevisionChangeDetector"/> that backs the single-source endpoint.
+/// </summary>
+public sealed class EfTenantSourceRevisionChangeStore : ITenantSourceRevisionChangeStore
+{
+    /// <summary>Per-source newest rows considered, matching the single-source endpoint ceiling.</summary>
+    public const int MaxRowsPerSource = 100;
+
+    private const int CandidatePageSize = 50;
+
+    private readonly VeritasAtlasDbContext _db;
+
+    public EfTenantSourceRevisionChangeStore(VeritasAtlasDbContext db)
+    {
+        _db = db;
+    }
+
+    public async Task<IReadOnlyList<ChangedSourceRevision>> ListChangedAsync(
+        Guid tenantId, int maxSources, CancellationToken cancellationToken)
+    {
+        if (tenantId == Guid.Empty) throw new ArgumentException("A tenant is required.", nameof(tenantId));
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxSources, 1);
+
+        // Bounded memory: the database narrows to sources that ever held more than one distinct digest (only those can be
+        // Changed), streaming just their ids; each candidate then loads at most MaxRowsPerSource metadata rows, and the scan
+        // stops once maxSources changes are found. Old history of unchanged sources is never materialized.
+        var changed = new List<ChangedSourceRevision>();
+        var lastId = Guid.Empty;
+        while (true)
+        {
+            var page = await _db.TenantRawRetrievals.AsNoTracking()
+                .Where(x => x.TenantId == tenantId && x.SourceEntryId > lastId)
+                .GroupBy(x => x.SourceEntryId)
+                .Where(g => g.Select(x => x.ContentSha256).Distinct().Count() > 1)
+                .Select(g => g.Key)
+                .OrderBy(k => k)
+                .Take(CandidatePageSize)
+                .ToListAsync(cancellationToken);
+            if (page.Count == 0) break;
+            lastId = page[^1];
+            foreach (var sourceId in page)
+            {
+            var newestFirst = (await _db.TenantRawRetrievals.AsNoTracking()
+                    .Where(x => x.TenantId == tenantId && x.SourceEntryId == sourceId)
+                    .OrderByDescending(x => x.RetrievedAtUtc).ThenBy(x => x.Id)
+                    .Take(MaxRowsPerSource)
+                    .Select(x => new { x.Id, x.SourceEntryId, x.ContentSha256, x.RetrievedAtUtc })
+                    .ToListAsync(cancellationToken))
+                .Select(r => new TenantRawRetrievalModel(
+                    r.Id, r.SourceEntryId, string.Empty, string.Empty, r.ContentSha256, 0,
+                    DateTime.SpecifyKind(r.RetrievedAtUtc, DateTimeKind.Utc), DateTime.SpecifyKind(r.RetrievedAtUtc, DateTimeKind.Utc)))
+                .ToList();
+            var change = SourceRevisionChangeDetector.Detect(newestFirst);
+            if (change.Status != SourceRevisionStatus.Changed) continue;
+            changed.Add(new ChangedSourceRevision(
+                sourceId, change.LatestRetrievalId!.Value, change.LatestSha256!,
+                change.PreviousRetrievalId!.Value, change.PreviousSha256!, change.DigestTransitions));
+            if (changed.Count == maxSources) return changed;
+            }
+        }
+
+        return changed;
+    }
+}

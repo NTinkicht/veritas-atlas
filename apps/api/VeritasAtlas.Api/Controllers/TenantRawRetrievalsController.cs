@@ -18,10 +18,12 @@ namespace VeritasAtlas.Api.Controllers;
 public sealed class TenantRawRetrievalsController : ControllerBase
 {
     private readonly ITenantRawRetrievalLedger _ledger;
+    private readonly ITenantSourceRevisionChangeStore _changes;
 
-    public TenantRawRetrievalsController(ITenantRawRetrievalLedger ledger)
+    public TenantRawRetrievalsController(ITenantRawRetrievalLedger ledger, ITenantSourceRevisionChangeStore changes)
     {
         _ledger = ledger;
+        _changes = changes;
     }
 
     /// <summary>Server-side ceiling on one list response; the newest rows win.</summary>
@@ -96,6 +98,38 @@ public sealed class TenantRawRetrievalsController : ControllerBase
             change.PreviousRetrievalId, change.PreviousSha256, change.DigestTransitions));
     }
 
+    /// <summary>Server-side ceiling on the changed-source list.</summary>
+    public const int MaxChangedSources = 100;
+
+    /// <summary>
+    /// VER-P1-03: lists the caller tenant's sources whose newest two stored retrievals differ in digest. Same
+    /// fail-closed gate as <see cref="RevisionStatus"/>; unchanged, baseline and another tenant's sources never
+    /// appear. Digests and ids only. Read-only: it raises no alert and rewrites no report.
+    /// </summary>
+    [HttpGet("revision-changes")]
+    public async Task<IActionResult> RevisionChanges(CancellationToken cancellationToken)
+    {
+        if (TenantClaim.GetTenantId(User) is not { } tenantId)
+            return Error(StatusCodes.Status403Forbidden, "tenant_required",
+                "The access token carries no valid organization tenant.");
+
+        var actor = User.FindFirstValue(ClaimTypes.Name);
+        if (string.IsNullOrWhiteSpace(actor)
+            || actor.Length > TenantAuditEventLimits.MaxSubjectLength
+            || actor.Any(char.IsControl))
+            return Error(StatusCodes.Status403Forbidden, "actor_required",
+                "The access token carries no usable subject name.");
+
+        if (!TenantAdminRole.IsSatisfiedBy(User))
+            return Error(StatusCodes.Status403Forbidden, "admin_required",
+                "Only a tenant admin may read source revision changes.");
+
+        var changed = await _changes.ListChangedAsync(tenantId, MaxChangedSources, cancellationToken);
+        return Ok(changed.Select(c => new SourceRevisionChangeResponse(
+            c.SourceId, c.LatestRetrievalId, c.LatestSha256, c.PreviousRetrievalId, c.PreviousSha256,
+            c.DigestTransitions)).ToList());
+    }
+
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
     {
@@ -144,4 +178,12 @@ public sealed record SourceRevisionStatusResponse(
     string? LatestSha256,
     Guid? PreviousRetrievalId,
     string? PreviousSha256,
+    int DigestTransitions);
+
+public sealed record SourceRevisionChangeResponse(
+    Guid SourceId,
+    Guid LatestRetrievalId,
+    string LatestSha256,
+    Guid PreviousRetrievalId,
+    string PreviousSha256,
     int DigestTransitions);
