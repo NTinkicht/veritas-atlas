@@ -22,6 +22,7 @@ const REAL: Record<string, string> = {
   "/sources": "/api/v1/tenant-sources",
   "/citation-inspector": "/api/v1/tenant-claims/validate-evidence",
   "/claim-relations": "/api/v1/tenant-claims/relation-graph",
+  "/claim-chronology": "/api/v1/tenant-claims/chronology",
   "/workflow-audit": "/api/v1/workflow-audit/entries|clear",
   "/case-flow-map": "/api/v1/cases/status-counts",
   "/cases": "/api/v1/cases",
