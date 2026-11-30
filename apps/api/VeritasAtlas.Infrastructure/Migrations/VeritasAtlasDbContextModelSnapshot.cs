@@ -2012,6 +2012,84 @@ namespace VeritasAtlas.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("VeritasAtlas.Infrastructure.Persistence.TenantPublicationDispute", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ClientKey")
+                        .HasColumnType("uuid")
+                        .HasColumnName("client_key");
+
+                    b.Property<long>("DecisionVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("decision_version");
+
+                    b.Property<DateTime>("OpenedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("opened_at_utc");
+
+                    b.Property<string>("OpenedBySubject")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("opened_by_subject");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("resolved_at_utc");
+
+                    b.Property<string>("ResolvedBySubject")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("resolved_by_subject");
+
+                    b.Property<string>("ResolutionNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("resolution_note");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("revision_id");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_tenant_publication_disputes");
+
+                    b.HasIndex("TenantId", "RevisionId", "ClientKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_tenant_publication_disputes_revision_client_key");
+
+                    b.HasIndex("TenantId", "RevisionId", "OpenedAtUtc")
+                        .HasDatabaseName("ix_tenant_publication_disputes_revision_opened");
+
+                    b.ToTable("tenant_publication_disputes", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_tenant_publication_disputes_client_key_not_empty", "client_key <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_tenant_publication_disputes_decision_version_positive", "decision_version > 0");
+
+                            t.HasCheckConstraint("ck_tenant_publication_disputes_resolution_all_or_none", "(resolved_by_subject IS NULL) = (resolution_note IS NULL) AND (resolved_by_subject IS NULL) = (resolved_at_utc IS NULL) AND (resolved_by_subject IS NULL OR resolved_by_subject <> opened_by_subject)");
+
+                            t.HasCheckConstraint("ck_tenant_publication_disputes_subjects_shape", "length(btrim(opened_by_subject)) > 0 AND opened_by_subject !~ '[\\x01-\\x1f\\x7f-\\x9f]' AND (resolved_by_subject IS NULL OR (length(btrim(resolved_by_subject)) > 0 AND resolved_by_subject !~ '[\\x01-\\x1f\\x7f-\\x9f]'))");
+
+                            t.HasCheckConstraint("ck_tenant_publication_disputes_tenant_id_not_empty", "tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_tenant_publication_disputes_text_shape", "length(btrim(reason)) > 0 AND char_length(reason) <= 2000 AND reason !~ '[\\x01-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]' AND (resolution_note IS NULL OR (length(btrim(resolution_note)) > 0 AND char_length(resolution_note) <= 2000 AND resolution_note !~ '[\\x01-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]'))");
+                        });
+                });
+
             modelBuilder.Entity("VeritasAtlas.Infrastructure.Persistence.TenantPublicationReviewerAssignment", b =>
                 {
                     b.Property<Guid>("TenantId")
