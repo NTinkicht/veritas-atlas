@@ -10,6 +10,7 @@ import { SourcesPage } from "./SourcesPage";
 // SYNTHETIC fixtures only. The network-facing clients are mocked; rendering and failure mapping are real.
 const listSources = vi.hoisted(() => vi.fn());
 const listRetrievals = vi.hoisted(() => vi.fn());
+const revisionStatus = vi.hoisted(() => vi.fn());
 vi.mock("../api/tenantSources", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/tenantSources")>()),
   listTenantSources: listSources,
@@ -17,6 +18,7 @@ vi.mock("../api/tenantSources", async (importOriginal) => ({
 vi.mock("../api/tenantRawRetrievals", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/tenantRawRetrievals")>()),
   listRawRetrievals: listRetrievals,
+  getSourceRevisionStatus: revisionStatus,
 }));
 
 const A: TenantSource = { id: "11111111-1111-4111-8111-111111111111", canonicalKey: "alpha.example", createdAtUtc: "2026-01-02T03:04:05Z" };
@@ -46,6 +48,8 @@ const open = async (key: string) => {
 
 beforeEach(() => {
   listRetrievals.mockReset();
+  revisionStatus.mockReset();
+  revisionStatus.mockResolvedValue({ status: "baseline", latestSha256: "1".repeat(64), previousSha256: null, digestTransitions: 0 });
   listSources.mockReset();
   listSources.mockResolvedValue([A, B]);
 });
@@ -112,5 +116,50 @@ describe("SourcesPage raw retrievals", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(screen.queryByText("https://alpha.example/stale")).toBeNull();
     expect(screen.getByRole("heading", { name: /beta\.example/ })).toBeTruthy();
+  });
+
+  it("shows a changed revision as a content change, not as stale or current", async () => {
+    listRetrievals.mockResolvedValue([retrieval(1)]);
+    revisionStatus.mockResolvedValue({ status: "changed", latestSha256: "b".repeat(64), previousSha256: "a".repeat(64), digestTransitions: 1 });
+    setup();
+    await open("alpha.example");
+    const line = await screen.findByLabelText("Revision status");
+    expect(revisionStatus).toHaveBeenCalledWith(A.id);
+    expect(line.textContent).toContain("Revision status: changed.");
+    expect(line.textContent).toContain("does not say which version is current");
+    expect(line.textContent).toContain("b".repeat(64));
+    expect(line.textContent).toContain("a".repeat(64));
+  });
+
+  it("keeps the retrievals and shows a fixed note when the revision status fails", async () => {
+    listRetrievals.mockResolvedValue([retrieval(1)]);
+    revisionStatus.mockRejectedValue({ status: 500, message: "SECRET" });
+    setup();
+    await open("alpha.example");
+    expect(await screen.findByText("https://alpha.example/r1")).toBeTruthy();
+    const note = screen.getByText(/Revision status is unavailable/);
+    expect(note.textContent).not.toContain("SECRET");
+    expect(screen.queryByLabelText("Revision status")).toBeNull();
+  });
+
+  it("shows the retrievals without waiting for a stalled revision status", async () => {
+    listRetrievals.mockResolvedValue([retrieval(1)]);
+    let release: (v: unknown) => void = () => {};
+    revisionStatus.mockReturnValue(new Promise((res) => { release = res; }));
+    setup();
+    await open("alpha.example");
+    expect(await screen.findByText("https://alpha.example/r1")).toBeTruthy();
+    expect(screen.queryByLabelText("Revision status")).toBeNull();
+    release({ status: "baseline", latestSha256: "1".repeat(64), previousSha256: null, digestTransitions: 0 });
+    expect((await screen.findByLabelText("Revision status")).textContent).toContain("Revision status: baseline.");
+  });
+
+  it("does not show a revision status when the retrievals themselves fail", async () => {
+    listRetrievals.mockRejectedValue({ status: 403 });
+    setup();
+    await open("alpha.example");
+    await screen.findByRole("alert");
+    expect(screen.queryByLabelText("Revision status")).toBeNull();
+    expect(screen.queryByText(/Revision status/)).toBeNull();
   });
 });
