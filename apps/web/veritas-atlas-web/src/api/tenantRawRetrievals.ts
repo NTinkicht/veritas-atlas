@@ -64,3 +64,44 @@ export function classifyRawRetrievalsFailure(error: unknown, online: boolean = t
 export async function listRawRetrievals(sourceId: string): Promise<RawRetrieval[]> {
   return parseRawRetrievals(await apiGet<unknown>(`${TENANT_RAW_RETRIEVALS_PATH}?sourceId=${encodeURIComponent(sourceId)}`));
 }
+
+// VER-P1-03 (#430): client for the read-only revision status of one source
+// (GET /api/v1/tenant-raw-retrievals/revision-status). Digest comparison only: it says whether stored
+// content changed, never whether a record is current. A malformed response is rejected whole.
+export type SourceRevisionStatusKind = "none" | "baseline" | "unchanged" | "changed";
+
+export type SourceRevisionStatus = {
+  status: SourceRevisionStatusKind;
+  latestSha256: string | null;
+  previousSha256: string | null;
+  digestTransitions: number;
+};
+
+const REVISION_STATUSES: readonly string[] = ["none", "baseline", "unchanged", "changed"];
+
+export function parseSourceRevisionStatus(raw: unknown): SourceRevisionStatus {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new MalformedRawRetrievalsResponse("revision status not an object");
+  const r = raw as Record<string, unknown>;
+  if (typeof r.status !== "string" || !REVISION_STATUSES.includes(r.status)) throw new MalformedRawRetrievalsResponse("revision status value");
+  const digest = (v: unknown, name: string): string | null => {
+    if (v === null || v === undefined) return null;
+    if (typeof v !== "string" || !SHA256.test(v)) throw new MalformedRawRetrievalsResponse(`revision ${name}`);
+    return v;
+  };
+  const latestSha256 = digest(r.latestSha256, "latestSha256");
+  const previousSha256 = digest(r.previousSha256, "previousSha256");
+  if (typeof r.digestTransitions !== "number" || !Number.isInteger(r.digestTransitions) || r.digestTransitions < 0) {
+    throw new MalformedRawRetrievalsResponse("revision digestTransitions");
+  }
+  const status = r.status as SourceRevisionStatusKind;
+  if (status === "none" && (latestSha256 !== null || previousSha256 !== null)) throw new MalformedRawRetrievalsResponse("revision none with digests");
+  if (status !== "none" && latestSha256 === null) throw new MalformedRawRetrievalsResponse("revision missing latestSha256");
+  if ((status === "unchanged" || status === "changed") && previousSha256 === null) throw new MalformedRawRetrievalsResponse("revision missing previousSha256");
+  if (status === "changed" && latestSha256 === previousSha256) throw new MalformedRawRetrievalsResponse("revision changed with equal digests");
+  if (status === "unchanged" && latestSha256 !== previousSha256) throw new MalformedRawRetrievalsResponse("revision unchanged with different digests");
+  return { status, latestSha256, previousSha256, digestTransitions: r.digestTransitions };
+}
+
+export async function getSourceRevisionStatus(sourceId: string): Promise<SourceRevisionStatus> {
+  return parseSourceRevisionStatus(await apiGet<unknown>(`${TENANT_RAW_RETRIEVALS_PATH}/revision-status?sourceId=${encodeURIComponent(sourceId)}`));
+}

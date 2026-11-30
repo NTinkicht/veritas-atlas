@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRawRetrievalsFailure, MalformedRawRetrievalsResponse, parseRawRetrievals } from "./tenantRawRetrievals";
+import { classifyRawRetrievalsFailure, MalformedRawRetrievalsResponse, parseRawRetrievals, parseSourceRevisionStatus } from "./tenantRawRetrievals";
 
 // SYNTHETIC fixtures only.
 const ID1 = "11111111-1111-4111-8111-111111111111";
@@ -44,5 +44,36 @@ describe("classifyRawRetrievalsFailure", () => {
     expect(classifyRawRetrievalsFailure({ status: 500 }).message).toContain("HTTP 500");
     expect(classifyRawRetrievalsFailure(new Error("x"), false).message).toContain("offline");
     expect(classifyRawRetrievalsFailure(new MalformedRawRetrievalsResponse("item 0")).kind).toBe("malformed");
+  });
+});
+
+describe("parseSourceRevisionStatus", () => {
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  const rev = (over: Record<string, unknown> = {}) => ({ sourceId: ID1, status: "changed", latestRetrievalId: ID1, latestSha256: B, previousRetrievalId: ID2, previousSha256: A, digestTransitions: 1, ...over });
+
+  it("accepts each consistent status (positive control)", () => {
+    expect(parseSourceRevisionStatus(rev()).status).toBe("changed");
+    expect(parseSourceRevisionStatus(rev({ status: "unchanged", latestSha256: A })).status).toBe("unchanged");
+    expect(parseSourceRevisionStatus(rev({ status: "baseline", previousSha256: null })).status).toBe("baseline");
+    expect(parseSourceRevisionStatus(rev({ status: "none", latestSha256: null, previousSha256: null, digestTransitions: 0 })).status).toBe("none");
+  });
+
+  it("keeps only the fields it shows", () => {
+    expect(Object.keys(parseSourceRevisionStatus(rev({ extra: "SECRET" }))).sort()).toEqual(["digestTransitions", "latestSha256", "previousSha256", "status"]);
+  });
+
+  it.each([
+    ["not an object", []],
+    ["unknown status", rev({ status: "stale" })],
+    ["bad digest", rev({ latestSha256: "abc" })],
+    ["negative transitions", rev({ digestTransitions: -1 })],
+    ["none with digests", rev({ status: "none" })],
+    ["baseline without digest", rev({ status: "baseline", latestSha256: null })],
+    ["changed without previous", rev({ previousSha256: null })],
+    ["changed with equal digests", rev({ latestSha256: A })],
+    ["unchanged with different digests", rev({ status: "unchanged" })],
+  ])("rejects %s whole", (_n, input) => {
+    expect(() => parseSourceRevisionStatus(input)).toThrow(MalformedRawRetrievalsResponse);
   });
 });

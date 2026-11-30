@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { classifyFetchAttemptsFailure, listFetchAttempts } from "../api/tenantFetchAttempts";
-import { classifyRawRetrievalsFailure, listRawRetrievals } from "../api/tenantRawRetrievals";
+import { classifyRawRetrievalsFailure, getSourceRevisionStatus, listRawRetrievals } from "../api/tenantRawRetrievals";
 import { classifyRetentionFailure, getRetentionView } from "../api/tenantRetention";
 import { classifyTenantSourcesFailure, listTenantSources, type TenantSource } from "../api/tenantSources";
 import { AppSurface } from "../components/AppSurface";
@@ -57,8 +57,12 @@ export function SourcesPage() {
     setRetention({ kind: "idle" });
     setRetrievals({ kind: "loading", sourceKey: source.canonicalKey });
     try {
-      const rows = await listRawRetrievals(source.id);
-      if (alive.current && ticket === latestRetrievals.current) setRetrievals({ kind: "loaded", sourceKey: source.canonicalKey, retrievals: rows });
+      // The revision status is advisory: its failure never hides the retrieval list.
+      const [rows, revision] = await Promise.all([
+        listRawRetrievals(source.id),
+        getSourceRevisionStatus(source.id).catch(() => null),
+      ]);
+      if (alive.current && ticket === latestRetrievals.current) setRetrievals({ kind: "loaded", sourceKey: source.canonicalKey, retrievals: rows, revision });
     } catch (error) {
       if (alive.current && ticket === latestRetrievals.current) {
         setRetrievals({ kind: "error", sourceKey: source.canonicalKey, failure: classifyRawRetrievalsFailure(error, navigator.onLine) });
