@@ -2120,3 +2120,60 @@ public sealed class TenantPublicationCommentConfiguration : IEntityTypeConfigura
         // No FK (append-only parents): the guard trigger checks the revision reference.
     }
 }
+
+public sealed class TenantPublicationDisputeConfiguration : IEntityTypeConfiguration<VeritasAtlas.Infrastructure.Persistence.TenantPublicationDispute>
+{
+    public void Configure(EntityTypeBuilder<VeritasAtlas.Infrastructure.Persistence.TenantPublicationDispute> builder)
+    {
+        builder.ToTable("tenant_publication_disputes", table =>
+        {
+            table.HasCheckConstraint(
+                "ck_tenant_publication_disputes_tenant_id_not_empty",
+                "tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_disputes_client_key_not_empty",
+                "client_key <> '00000000-0000-0000-0000-000000000000'::uuid");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_disputes_decision_version_positive",
+                "decision_version > 0");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_disputes_subjects_shape",
+                "length(btrim(opened_by_subject)) > 0 AND opened_by_subject !~ '[\\x01-\\x1f\\x7f-\\x9f]' AND (resolved_by_subject IS NULL OR (length(btrim(resolved_by_subject)) > 0 AND resolved_by_subject !~ '[\\x01-\\x1f\\x7f-\\x9f]'))");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_disputes_text_shape",
+                "length(btrim(reason)) > 0 AND char_length(reason) <= 2000 AND reason !~ '[\\x01-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]' AND (resolution_note IS NULL OR (length(btrim(resolution_note)) > 0 AND char_length(resolution_note) <= 2000 AND resolution_note !~ '[\\x01-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]'))");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_disputes_resolution_all_or_none",
+                "(resolved_by_subject IS NULL) = (resolution_note IS NULL) AND (resolved_by_subject IS NULL) = (resolved_at_utc IS NULL) AND (resolved_by_subject IS NULL OR resolved_by_subject <> opened_by_subject)");
+        });
+
+        builder.HasKey(x => new { x.TenantId, x.Id }).HasName("pk_tenant_publication_disputes");
+        builder.Property(x => x.TenantId).HasColumnName("tenant_id").IsRequired();
+        builder.Property(x => x.Id).HasColumnName("id").IsRequired();
+        builder.Property(x => x.RevisionId).HasColumnName("revision_id").IsRequired();
+        builder.Property(x => x.ClientKey).HasColumnName("client_key").IsRequired();
+        builder.Property(x => x.DecisionVersion).HasColumnName("decision_version").IsRequired();
+        builder.Property(x => x.OpenedBySubject)
+            .HasColumnName("opened_by_subject")
+            .HasMaxLength(VeritasAtlas.Application.Interfaces.TenantInvestigationLimits.MaxSubjectLength)
+            .IsRequired();
+        builder.Property(x => x.Reason)
+            .HasColumnName("reason")
+            .HasMaxLength(VeritasAtlas.Application.Interfaces.TenantPublicationCommentRules.MaxBodyLength)
+            .IsRequired();
+        builder.Property(x => x.OpenedAtUtc).HasColumnName("opened_at_utc").IsRequired();
+        builder.Property(x => x.ResolvedBySubject)
+            .HasColumnName("resolved_by_subject")
+            .HasMaxLength(VeritasAtlas.Application.Interfaces.TenantInvestigationLimits.MaxSubjectLength);
+        builder.Property(x => x.ResolutionNote)
+            .HasColumnName("resolution_note")
+            .HasMaxLength(VeritasAtlas.Application.Interfaces.TenantPublicationCommentRules.MaxBodyLength);
+        builder.Property(x => x.ResolvedAtUtc).HasColumnName("resolved_at_utc");
+        builder.HasIndex(x => new { x.TenantId, x.RevisionId, x.ClientKey })
+            .IsUnique()
+            .HasDatabaseName("ux_tenant_publication_disputes_revision_client_key");
+        builder.HasIndex(x => new { x.TenantId, x.RevisionId, x.OpenedAtUtc })
+            .HasDatabaseName("ix_tenant_publication_disputes_revision_opened");
+        // No FK (append-only parents): the guard trigger checks the revision and decision reference.
+    }
+}
