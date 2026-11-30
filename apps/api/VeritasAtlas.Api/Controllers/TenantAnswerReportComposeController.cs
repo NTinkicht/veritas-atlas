@@ -43,7 +43,7 @@ public sealed class TenantAnswerReportComposeController : ControllerBase
 
     public const string ExportFormat = "veritas-atlas.answer-report-export/v1";
 
-    public sealed record AnswerReportExport(string Format, AnswerReportView Report);
+    public sealed record AnswerReportExport(string Format, string HumanVerificationSource, AnswerReportView Report);
 
     [HttpPost("compose")]
     public async Task<IActionResult> Compose([FromBody] AnswerServeCheckBody? body, CancellationToken cancellationToken)
@@ -67,7 +67,7 @@ public sealed class TenantAnswerReportComposeController : ControllerBase
         var (error, response) = await ComposeCoreAsync(body, cancellationToken);
         if (error is not null) return error;
         if (response!.Report is null) return StatusCode(StatusCodes.Status409Conflict, response);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new AnswerReportExport(ExportFormat, response.Report), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new AnswerReportExport(ExportFormat, response.HumanVerificationSource, response.Report), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Response.Headers["Content-Digest"] = $"sha-256=:{Convert.ToBase64String(SHA256.HashData(bytes))}:";
         Response.Headers.ContentDisposition = "attachment; filename=\"answer-report.json\"";
         return File(bytes, "application/json");

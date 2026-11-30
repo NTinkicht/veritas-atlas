@@ -273,6 +273,8 @@ public sealed class TenantAnswerReportComposeEndpointTests
         var exported = JsonDocument.Parse(bytes).RootElement;
         Assert.AreEqual(VeritasAtlas.Api.Controllers.TenantAnswerReportComposeController.ExportFormat, exported.GetProperty("format").GetString());
         Assert.AreEqual(composed.GetProperty("report").GetRawText(), exported.GetProperty("report").GetRawText(), "the export is exactly the composed report");
+        Assert.AreEqual(composed.GetProperty("humanVerificationSource").GetString(), exported.GetProperty("humanVerificationSource").GetString(), "a caller assertion must stay labelled in the file");
+        Assert.AreEqual("caller_asserted", exported.GetProperty("humanVerificationSource").GetString());
         var claims = exported.GetProperty("report").GetProperty("claims").EnumerateArray().ToArray();
         Assert.AreEqual("stale", claims[1].GetProperty("citations")[0].GetProperty("freshness").GetString());
         Assert.AreEqual("2020-01-01", claims[1].GetProperty("historicalAsOf").GetString());
