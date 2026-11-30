@@ -79,10 +79,11 @@ public static class ClaimChronologyBuilder
             {
                 var variants = slot.Select(s => (s.Negated, Norm(s.Value))).Distinct().Count();
                 if (variants > 1) flags.Add(SameDateDisagreement);
-                else
+                var same = slot.Where(s => s.Negated == c.Negated && Norm(s.Value) == Norm(c.Value)).ToList();
+                if (same.Count > 1)
                 {
                     flags.Add(SameEventDuplicate);
-                    var first = slot.First().ClaimId; // members are already ordered by claim id
+                    var first = same[0].ClaimId; // members are already ordered by claim id
                     if (!string.Equals(first, c.ClaimId, StringComparison.Ordinal)) duplicateOf = first;
                 }
             }

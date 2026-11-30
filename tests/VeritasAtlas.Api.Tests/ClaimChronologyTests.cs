@@ -85,6 +85,19 @@ public sealed class ClaimChronologyTests
     }
 
     [TestMethod]
+    public void DuplicatesAreDetectedInsideADisagreeingSlot()
+    {
+        var chronology = ClaimChronologyBuilder.Build([C("a", D1, "5"), C("b", D1, "5"), C("c", D1, "9")]);
+        foreach (var id in new[] { "a", "b", "c" })
+            CollectionAssert.Contains(E(chronology, id).Flags.ToList(), ClaimChronologyBuilder.SameDateDisagreement);
+        CollectionAssert.Contains(E(chronology, "a").Flags.ToList(), ClaimChronologyBuilder.SameEventDuplicate);
+        CollectionAssert.Contains(E(chronology, "b").Flags.ToList(), ClaimChronologyBuilder.SameEventDuplicate);
+        Assert.AreEqual("a", E(chronology, "b").DuplicateOfClaimId);
+        CollectionAssert.DoesNotContain(E(chronology, "c").Flags.ToList(), ClaimChronologyBuilder.SameEventDuplicate);
+        Assert.IsNull(E(chronology, "c").DuplicateOfClaimId);
+    }
+
+    [TestMethod]
     public void DifferentPredicateOrDate_IsNeitherDuplicateNorDisagreement()
     {
         var chronology = ClaimChronologyBuilder.Build([C("a", D1), C("b", D2, "9"), C("c", D1, "9", pred: "revenue")]);
