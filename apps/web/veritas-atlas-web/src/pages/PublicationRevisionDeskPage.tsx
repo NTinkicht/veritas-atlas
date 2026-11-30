@@ -18,6 +18,7 @@ import { AppSurface } from "../components/AppSurface";
 import { PublicationVisibilityForm } from "../components/PublicationVisibilityForm";
 import { PublicationCommentsPanel } from "../components/PublicationCommentsPanel";
 import { PublicationDecisionsPanel } from "../components/PublicationDecisionsPanel";
+import { PublicationDisputesPanel } from "../components/PublicationDisputesPanel";
 import { PublicationDraftForm } from "../components/PublicationDraftForm";
 import { RevisionQueue, type QueueView } from "../components/PublicationRevisionQueue";
 import { RevisionPanel, type Loadable } from "../components/PublicationRevisionView";
@@ -178,6 +179,7 @@ export function PublicationRevisionDeskPage() {
         <PublicationVisibilityForm key={`${view.data.id}:${view.data.factsVersion}`} revision={view.data} onSave={saveVisibility} signInHref={signInHref} />
       ) : null}
       {view.kind === "loaded" ? <PublicationDecisionsPanel key={`d:${view.data.id}`} revisionId={view.data.id} refreshKey={view.data.version} signInHref={signInHref} /> : null}
+      {view.kind === "loaded" ? <PublicationDisputesPanel key={`x:${view.data.id}`} revisionId={view.data.id} refreshKey={view.data.version} signInHref={signInHref} /> : null}
       {view.kind === "loaded" ? <PublicationCommentsPanel key={view.data.id} revisionId={view.data.id} signInHref={signInHref} /> : null}
     </AppSurface>
   );

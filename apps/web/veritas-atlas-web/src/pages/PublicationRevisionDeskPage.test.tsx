@@ -7,8 +7,9 @@ import type { PublicationRevision } from "../api/publicationRevisions";
 import { PublicationRevisionDeskPage } from "./PublicationRevisionDeskPage";
 
 // SYNTHETIC fixtures only. Network-facing clients are mocked; the desk wiring is real.
-const api = vi.hoisted(() => ({ getRevision: vi.fn(), listRevisions: vi.fn(), setVisibility: vi.fn(), listComments: vi.fn(), listDecisions: vi.fn() }));
+const api = vi.hoisted(() => ({ getRevision: vi.fn(), listRevisions: vi.fn(), setVisibility: vi.fn(), listComments: vi.fn(), listDecisions: vi.fn(), listDisputes: vi.fn() }));
 vi.mock("../api/publicationDecisions", async (o) => ({ ...(await o<typeof import("../api/publicationDecisions")>()), listDecisions: api.listDecisions }));
+vi.mock("../api/publicationDisputes", async (o) => ({ ...(await o<typeof import("../api/publicationDisputes")>()), listDisputes: api.listDisputes }));
 vi.mock("../api/publicationComments", async (o) => ({ ...(await o<typeof import("../api/publicationComments")>()), listComments: api.listComments }));
 vi.mock("../api/publicationRevisions", async (o) => ({ ...(await o<typeof import("../api/publicationRevisions")>()), getRevision: api.getRevision, listRevisions: api.listRevisions }));
 vi.mock("../api/publicationVisibility", async (o) => ({ ...(await o<typeof import("../api/publicationVisibility")>()), setVisibility: api.setVisibility }));
@@ -26,6 +27,7 @@ beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
   api.listComments.mockResolvedValue([]);
   api.listDecisions.mockResolvedValue([]);
+  api.listDisputes.mockResolvedValue([]);
   api.listRevisions.mockResolvedValue({ items: [], nextAfterId: null });
   api.getRevision.mockImplementation(async (id: string) => (id === A.id ? A : B));
 });
@@ -47,6 +49,13 @@ describe("PublicationRevisionDeskPage visibility save", () => {
     await open(A);
     await screen.findByText("Draft to Submitted", { exact: false });
     expect(api.listDecisions).toHaveBeenCalledWith(A.id);
+  });
+  it("shows the tracked disputes of the opened revision", async () => {
+    api.listDisputes.mockResolvedValue([{ id: "d1", decisionVersion: 2, status: "Open", openedBy: "analyst.one", reason: "Wrong evidence", openedAtUtc: "2026-11-16T09:00:00Z", resolvedBy: null, resolutionNote: null, resolvedAtUtc: null }]);
+    setup();
+    await open(A);
+    await screen.findByText("Wrong evidence", { exact: false });
+    expect(api.listDisputes).toHaveBeenCalledWith(A.id);
   });
   it("refetches the decision history when the reload brings a newer lifecycle version", async () => {
     const later = { ...A, version: 4 };
