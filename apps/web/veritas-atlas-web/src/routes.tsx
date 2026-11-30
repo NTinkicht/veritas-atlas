@@ -118,6 +118,7 @@ import { StatementClassificationPage } from "./pages/StatementClassificationPage
 import { ClaimCandidatesPage } from "./pages/ClaimCandidatesPage";
 import { CitationInspectorPage } from "./pages/CitationInspectorPage";
 import { ClaimRelationGraphPage } from "./pages/ClaimRelationGraphPage";
+import { ClaimChronologyPage } from "./pages/ClaimChronologyPage";
 import { PublicationRevisionDeskPage } from "./pages/PublicationRevisionDeskPage";
 import { PublicPublicationPage } from "./pages/PublicPublicationPage";
 import { RequireAuth } from "./components/RequireAuth";
@@ -143,6 +144,7 @@ const allRoutes: RouteObject[] = [
   { path: "/claim-candidates", element: protect(<ClaimCandidatesPage />) },
   { path: "/citation-inspector", element: protect(<CitationInspectorPage />) },
   { path: "/claim-relations", element: protect(<ClaimRelationGraphPage />) },
+  { path: "/claim-chronology", element: protect(<ClaimChronologyPage />) },
   { path: "/workflow-audit", element: protect(<WorkflowAuditPage />) },
   { path: "/persistence", element: protect(<PersistenceConsolePage />) },
   { path: "/persistence-console", element: protect(<PersistenceConsolePage />) },

@@ -15,6 +15,7 @@ const NAV_LINKS = [
   { href: "/sources", label: "Sources" },
   { href: "/citation-inspector", label: "Citation Inspector" },
   { href: "/claim-relations", label: "Claim Relations" },
+  { href: "/claim-chronology", label: "Claim Chronology" },
   { href: "/cases", label: "Cases" },
   { href: "/claims", label: "Claims" },
   { href: "/contradictions", label: "Contradictions" },
