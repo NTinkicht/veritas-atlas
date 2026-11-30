@@ -35,39 +35,59 @@ export class MalformedQualityResponse extends Error {
 
 function count(r: Record<string, unknown>, key: string): number {
   const v = r[key];
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) throw new MalformedQualityResponse(key);
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)
+    throw new MalformedQualityResponse(key);
   return v;
 }
 
 export function parsePublicationQuality(raw: unknown): PublicationQuality {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new MalformedQualityResponse("object");
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new MalformedQualityResponse("object");
   const r = raw as Record<string, unknown>;
   const asOfUtc = r.asOfUtc;
-  if (typeof asOfUtc !== "string" || Number.isNaN(Date.parse(asOfUtc))) throw new MalformedQualityResponse("asOfUtc");
+  if (typeof asOfUtc !== "string" || Number.isNaN(Date.parse(asOfUtc)))
+    throw new MalformedQualityResponse("asOfUtc");
   const states = r.byState;
-  if (typeof states !== "object" || states === null || Array.isArray(states)) throw new MalformedQualityResponse("byState");
+  if (typeof states !== "object" || states === null || Array.isArray(states))
+    throw new MalformedQualityResponse("byState");
   const s = states as Record<string, unknown>;
-  if (Object.keys(s).length !== LIFECYCLE_STATES.length) throw new MalformedQualityResponse("byState keys");
+  if (Object.keys(s).length !== LIFECYCLE_STATES.length)
+    throw new MalformedQualityResponse("byState keys");
   const byState = {} as Record<LifecycleStateName, number>;
   for (const name of LIFECYCLE_STATES) byState[name] = count(s, name);
 
   const totalRevisions = count(r, "totalRevisions");
   const sum = LIFECYCLE_STATES.reduce((acc, name) => acc + byState[name], 0);
-  if (sum !== totalRevisions) throw new MalformedQualityResponse("totalRevisions");
+  if (sum !== totalRevisions)
+    throw new MalformedQualityResponse("totalRevisions");
 
   const publishedNeedingAttention = count(r, "publishedNeedingAttention");
   const publishedEvidenceNotCurrent = count(r, "publishedEvidenceNotCurrent");
   const publishedSuperseded = count(r, "publishedSuperseded");
   const publishedExpired = count(r, "publishedExpired");
-  const publishedDisclosingContradiction = count(r, "publishedDisclosingContradiction");
+  const publishedDisclosingContradiction = count(
+    r,
+    "publishedDisclosingContradiction",
+  );
   if (publishedDisclosingContradiction > byState.Published) {
-    throw new MalformedQualityResponse("disclosing contradiction exceeds published");
+    throw new MalformedQualityResponse(
+      "disclosing contradiction exceeds published",
+    );
   }
   // Every attention figure is a subset of the Published revisions.
-  for (const n of [publishedNeedingAttention, publishedEvidenceNotCurrent, publishedSuperseded, publishedExpired]) {
-    if (n > byState.Published) throw new MalformedQualityResponse("attention exceeds published");
+  for (const n of [
+    publishedNeedingAttention,
+    publishedEvidenceNotCurrent,
+    publishedSuperseded,
+    publishedExpired,
+  ]) {
+    if (n > byState.Published)
+      throw new MalformedQualityResponse("attention exceeds published");
   }
-  if (publishedNeedingAttention < Math.max(publishedEvidenceNotCurrent, publishedSuperseded, publishedExpired)) {
+  if (
+    publishedNeedingAttention <
+    Math.max(publishedEvidenceNotCurrent, publishedSuperseded, publishedExpired)
+  ) {
     throw new MalformedQualityResponse("attention below a component");
   }
 
@@ -89,15 +109,27 @@ export type QualityFailure = {
 };
 
 // Fixed messages only: server text is never echoed.
-export function classifyQualityFailure(error: unknown, online: boolean = true): QualityFailure {
-  if (error instanceof MalformedQualityResponse) return { kind: "malformed", message: error.message };
+export function classifyQualityFailure(
+  error: unknown,
+  online: boolean = true,
+): QualityFailure {
+  if (error instanceof MalformedQualityResponse)
+    return { kind: "malformed", message: error.message };
   const status =
-    typeof error === "object" && error !== null ? (error as { status?: unknown }).status : undefined;
+    typeof error === "object" && error !== null
+      ? (error as { status?: unknown }).status
+      : undefined;
   if (status === 401) {
-    return { kind: "unauthenticated", message: "Your session has ended or is not valid. Sign in again." };
+    return {
+      kind: "unauthenticated",
+      message: "Your session has ended or is not valid. Sign in again.",
+    };
   }
   if (status === 403) {
-    return { kind: "forbidden", message: "Your role may not read publication quality counts." };
+    return {
+      kind: "forbidden",
+      message: "Your role may not read publication quality counts.",
+    };
   }
   if (typeof status === "number") {
     return {
@@ -115,4 +147,126 @@ export function classifyQualityFailure(error: unknown, online: boolean = true): 
 
 export async function getPublicationQuality(): Promise<PublicationQuality> {
   return parsePublicationQuality(await apiGet<unknown>(TENANT_QUALITY_PATH));
+}
+
+// VER-P1-06 slice 5: read-only client for GET /api/v1/tenant-quality/retrieval (admin only, counts only).
+
+export const TENANT_RETRIEVAL_QUALITY_PATH = "/api/v1/tenant-quality/retrieval";
+
+export const FAILURE_CLASSES = [
+  "network",
+  "timeout",
+  "http_status",
+  "size_limit",
+  "policy_denied",
+] as const;
+export type FailureClassName = (typeof FAILURE_CLASSES)[number];
+
+export type RetrievalReliability = {
+  asOfUtc: string;
+  windowStartUtc: string;
+  totalAttempts: number;
+  succeeded: number;
+  failed: number;
+  failedByClass: Record<FailureClassName, number>;
+};
+
+export function parseRetrievalReliability(raw: unknown): RetrievalReliability {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new MalformedQualityResponse("object");
+  const r = raw as Record<string, unknown>;
+  const asOfUtc = r.asOfUtc;
+  const windowStartUtc = r.windowStartUtc;
+  if (typeof asOfUtc !== "string" || Number.isNaN(Date.parse(asOfUtc)))
+    throw new MalformedQualityResponse("asOfUtc");
+  if (
+    typeof windowStartUtc !== "string" ||
+    Number.isNaN(Date.parse(windowStartUtc))
+  ) {
+    throw new MalformedQualityResponse("windowStartUtc");
+  }
+  if (Date.parse(windowStartUtc) >= Date.parse(asOfUtc))
+    throw new MalformedQualityResponse("window");
+  const classes = r.failedByClass;
+  if (
+    typeof classes !== "object" ||
+    classes === null ||
+    Array.isArray(classes)
+  ) {
+    throw new MalformedQualityResponse("failedByClass");
+  }
+  const c = classes as Record<string, unknown>;
+  if (Object.keys(c).length !== FAILURE_CLASSES.length)
+    throw new MalformedQualityResponse("failedByClass keys");
+  const failedByClass = {} as Record<FailureClassName, number>;
+  for (const name of FAILURE_CLASSES) failedByClass[name] = count(c, name);
+
+  const totalAttempts = count(r, "totalAttempts");
+  const succeeded = count(r, "succeeded");
+  const failed = count(r, "failed");
+  if (succeeded + failed !== totalAttempts)
+    throw new MalformedQualityResponse("totalAttempts");
+  if (
+    FAILURE_CLASSES.reduce((acc, name) => acc + failedByClass[name], 0) !==
+    failed
+  ) {
+    throw new MalformedQualityResponse("failed");
+  }
+  return {
+    asOfUtc,
+    windowStartUtc,
+    totalAttempts,
+    succeeded,
+    failed,
+    failedByClass,
+  };
+}
+
+export async function getRetrievalReliability(): Promise<RetrievalReliability> {
+  return parseRetrievalReliability(
+    await apiGet<unknown>(TENANT_RETRIEVAL_QUALITY_PATH),
+  );
+}
+
+export type RetrievalFailure = {
+  kind: "admin_only" | "unauthenticated" | "offline" | "server" | "malformed";
+  message: string;
+};
+
+// Fixed messages only: server text is never echoed. A 403 is the expected answer for a non-admin role.
+export function classifyRetrievalFailure(
+  error: unknown,
+  online: boolean = true,
+): RetrievalFailure {
+  if (error instanceof MalformedQualityResponse)
+    return { kind: "malformed", message: error.message };
+  const status =
+    typeof error === "object" && error !== null
+      ? (error as { status?: unknown }).status
+      : undefined;
+  if (status === 403) {
+    return {
+      kind: "admin_only",
+      message:
+        "Retrieval reliability counts are visible to organization admins only.",
+    };
+  }
+  if (status === 401) {
+    return {
+      kind: "unauthenticated",
+      message: "Your session has ended or is not valid. Sign in again.",
+    };
+  }
+  if (typeof status === "number") {
+    return {
+      kind: "server",
+      message: `The retrieval reliability counts failed to load (HTTP ${status}). Nothing is shown rather than a guess.`,
+    };
+  }
+  return {
+    kind: "offline",
+    message: online
+      ? "The retrieval reliability counts could not be reached. Check your connection and try again."
+      : "You appear to be offline. Reconnect and try again.",
+  };
 }
