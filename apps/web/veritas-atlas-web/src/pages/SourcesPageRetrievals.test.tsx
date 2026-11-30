@@ -142,6 +142,18 @@ describe("SourcesPage raw retrievals", () => {
     expect(screen.queryByLabelText("Revision status")).toBeNull();
   });
 
+  it("shows the retrievals without waiting for a stalled revision status", async () => {
+    listRetrievals.mockResolvedValue([retrieval(1)]);
+    let release: (v: unknown) => void = () => {};
+    revisionStatus.mockReturnValue(new Promise((res) => { release = res; }));
+    setup();
+    await open("alpha.example");
+    expect(await screen.findByText("https://alpha.example/r1")).toBeTruthy();
+    expect(screen.queryByLabelText("Revision status")).toBeNull();
+    release({ status: "baseline", latestSha256: "1".repeat(64), previousSha256: null, digestTransitions: 0 });
+    expect((await screen.findByLabelText("Revision status")).textContent).toContain("Revision status: baseline.");
+  });
+
   it("does not show a revision status when the retrievals themselves fail", async () => {
     listRetrievals.mockRejectedValue({ status: 403 });
     setup();
