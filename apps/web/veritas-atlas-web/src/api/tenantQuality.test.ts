@@ -3,14 +3,23 @@ import {
   LIFECYCLE_STATES,
   MalformedQualityResponse,
   classifyQualityFailure,
+  classifyRetrievalFailure,
   parsePublicationQuality,
+  parseRetrievalReliability,
 } from "./tenantQuality";
 
 // SYNTHETIC fixtures only.
 const good = {
   asOfUtc: "2027-01-02T03:04:05Z",
   totalRevisions: 11,
-  byState: { Draft: 2, Submitted: 1, ChangesRequested: 0, Approved: 1, Published: 5, Withdrawn: 2 },
+  byState: {
+    Draft: 2,
+    Submitted: 1,
+    ChangesRequested: 0,
+    Approved: 1,
+    Published: 5,
+    Withdrawn: 2,
+  },
   publishedNeedingAttention: 3,
   publishedEvidenceNotCurrent: 2,
   publishedSuperseded: 1,
@@ -48,26 +57,50 @@ describe("publication quality parsing", () => {
     ["missing instant", { ...good, asOfUtc: undefined }],
     ["byState missing", { ...good, byState: undefined }],
     ["byState array", { ...good, byState: [] }],
-    ["missing a state", { ...good, byState: { ...good.byState, Withdrawn: undefined } }],
+    [
+      "missing a state",
+      { ...good, byState: { ...good.byState, Withdrawn: undefined } },
+    ],
     ["extra state", { ...good, byState: { ...good.byState, Archived: 0 } }],
-    ["negative count", { ...good, byState: { ...good.byState, Draft: -1 }, totalRevisions: 8 }],
+    [
+      "negative count",
+      { ...good, byState: { ...good.byState, Draft: -1 }, totalRevisions: 8 },
+    ],
     ["fractional count", { ...good, publishedExpired: 0.5 }],
     ["string count", { ...good, publishedSuperseded: "1" }],
     ["total disagrees with states", { ...good, totalRevisions: 12 }],
-    ["attention exceeds published", { ...good, publishedNeedingAttention: 6, publishedEvidenceNotCurrent: 6 }],
-    ["disclosure count missing", { ...good, publishedDisclosingContradiction: undefined }],
-    ["disclosure count negative", { ...good, publishedDisclosingContradiction: -1 }],
-    ["disclosure count fractional", { ...good, publishedDisclosingContradiction: 0.5 }],
-    ["disclosure count exceeds published", { ...good, publishedDisclosingContradiction: 6 }],
+    [
+      "attention exceeds published",
+      { ...good, publishedNeedingAttention: 6, publishedEvidenceNotCurrent: 6 },
+    ],
+    [
+      "disclosure count missing",
+      { ...good, publishedDisclosingContradiction: undefined },
+    ],
+    [
+      "disclosure count negative",
+      { ...good, publishedDisclosingContradiction: -1 },
+    ],
+    [
+      "disclosure count fractional",
+      { ...good, publishedDisclosingContradiction: 0.5 },
+    ],
+    [
+      "disclosure count exceeds published",
+      { ...good, publishedDisclosingContradiction: 6 },
+    ],
     ["attention below a component", { ...good, publishedNeedingAttention: 1 }],
   ])("rejects %s whole", (_n, body) => {
-    expect(() => parsePublicationQuality(body)).toThrow(MalformedQualityResponse);
+    expect(() => parsePublicationQuality(body)).toThrow(
+      MalformedQualityResponse,
+    );
   });
 });
 
 describe("quality failure classification", () => {
   it("maps statuses to fixed messages without echoing server text", () => {
-    const e = (status: number) => Object.assign(new Error("leaked detail"), { status });
+    const e = (status: number) =>
+      Object.assign(new Error("leaked detail"), { status });
     expect(classifyQualityFailure(e(401)).kind).toBe("unauthenticated");
     expect(classifyQualityFailure(e(403)).kind).toBe("forbidden");
     const server = classifyQualityFailure(e(503));
@@ -77,8 +110,80 @@ describe("quality failure classification", () => {
   });
 
   it("distinguishes offline from unreachable and flags malformed", () => {
-    expect(classifyQualityFailure(new TypeError("fetch"), false).message).toContain("offline");
-    expect(classifyQualityFailure(new TypeError("fetch"), true).kind).toBe("offline");
-    expect(classifyQualityFailure(new MalformedQualityResponse("x")).kind).toBe("malformed");
+    expect(
+      classifyQualityFailure(new TypeError("fetch"), false).message,
+    ).toContain("offline");
+    expect(classifyQualityFailure(new TypeError("fetch"), true).kind).toBe(
+      "offline",
+    );
+    expect(classifyQualityFailure(new MalformedQualityResponse("x")).kind).toBe(
+      "malformed",
+    );
+  });
+});
+
+const retrieval = {
+  asOfUtc: "2027-01-31T00:00:00Z",
+  windowStartUtc: "2027-01-01T00:00:00Z",
+  totalAttempts: 10,
+  succeeded: 6,
+  failed: 4,
+  failedByClass: {
+    network: 1,
+    timeout: 1,
+    http_status: 2,
+    size_limit: 0,
+    policy_denied: 0,
+  },
+};
+
+describe("retrieval reliability parsing", () => {
+  it("accepts a consistent response", () => {
+    const r = parseRetrievalReliability(retrieval);
+    expect(r.failed).toBe(4);
+    expect(r.failedByClass.http_status).toBe(2);
+  });
+
+  it.each([
+    ["total != succeeded + failed", { ...retrieval, totalAttempts: 11 }],
+    [
+      "class sum != failed",
+      {
+        ...retrieval,
+        failedByClass: { ...retrieval.failedByClass, network: 2 },
+      },
+    ],
+    [
+      "unknown class",
+      { ...retrieval, failedByClass: { ...retrieval.failedByClass, other: 0 } },
+    ],
+    ["missing class", { ...retrieval, failedByClass: { network: 4 } }],
+    ["negative count", { ...retrieval, succeeded: -1, totalAttempts: 3 }],
+    [
+      "window not before as-of",
+      { ...retrieval, windowStartUtc: retrieval.asOfUtc },
+    ],
+    ["bad date", { ...retrieval, asOfUtc: "nope" }],
+    ["array", []],
+  ])("rejects %s", (_name, body) => {
+    expect(() => parseRetrievalReliability(body)).toThrow(
+      MalformedQualityResponse,
+    );
+  });
+
+  it("maps failures to fixed messages", () => {
+    expect(
+      classifyRetrievalFailure({ status: 403, message: "leak" }).kind,
+    ).toBe("admin_only");
+    expect(
+      classifyRetrievalFailure({ status: 403, message: "leak" }).message,
+    ).not.toContain("leak");
+    expect(classifyRetrievalFailure({ status: 401 }).kind).toBe(
+      "unauthenticated",
+    );
+    expect(classifyRetrievalFailure({ status: 500 }).kind).toBe("server");
+    expect(classifyRetrievalFailure(new Error("x"), false).message).toContain(
+      "offline",
+    );
   });
 });

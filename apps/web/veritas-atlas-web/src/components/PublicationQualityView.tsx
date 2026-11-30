@@ -1,4 +1,11 @@
-import { LIFECYCLE_STATES, type PublicationQuality, type QualityFailure } from "../api/tenantQuality";
+import {
+  FAILURE_CLASSES,
+  LIFECYCLE_STATES,
+  type PublicationQuality,
+  type QualityFailure,
+  type RetrievalFailure,
+  type RetrievalReliability,
+} from "../api/tenantQuality";
 
 // All API values are rendered as React text children, never as HTML.
 
@@ -7,7 +14,13 @@ export type QualityState =
   | { kind: "error"; failure: QualityFailure }
   | { kind: "loaded"; quality: PublicationQuality };
 
-export function PublicationQualityResult({ state, signInHref }: { state: QualityState; signInHref: string }) {
+export function PublicationQualityResult({
+  state,
+  signInHref,
+}: {
+  state: QualityState;
+  signInHref: string;
+}) {
   if (state.kind === "loading") {
     return (
       <p className="notice-card" role="status">
@@ -32,7 +45,8 @@ export function PublicationQualityResult({ state, signInHref }: { state: Quality
   return (
     <section className="panel" aria-label="Publication quality counts">
       <p>
-        As of <time dateTime={q.asOfUtc}>{q.asOfUtc}</time>. Total revisions: <strong>{q.totalRevisions}</strong>.
+        As of <time dateTime={q.asOfUtc}>{q.asOfUtc}</time>. Total revisions:{" "}
+        <strong>{q.totalRevisions}</strong>.
       </p>
       <table>
         <caption>Revisions by lifecycle state</caption>
@@ -52,7 +66,9 @@ export function PublicationQualityResult({ state, signInHref }: { state: Quality
         </tbody>
       </table>
       <table>
-        <caption>Published revisions that should no longer be served as current</caption>
+        <caption>
+          Published revisions that should no longer be served as current
+        </caption>
         <tbody>
           <tr>
             <th scope="row">Needing attention</th>
@@ -82,8 +98,85 @@ export function PublicationQualityResult({ state, signInHref }: { state: Quality
         </tbody>
       </table>
       <p className="notice-card" role="note">
-        Read-only counts for your organization only. A revision can count under more than one reason.
+        Read-only counts for your organization only. A revision can count under
+        more than one reason.
       </p>
+    </section>
+  );
+}
+
+export type RetrievalState =
+  | { kind: "loading" }
+  | { kind: "error"; failure: RetrievalFailure }
+  | { kind: "loaded"; reliability: RetrievalReliability };
+
+export function RetrievalReliabilityResult({
+  state,
+  signInHref,
+}: {
+  state: RetrievalState;
+  signInHref: string;
+}) {
+  if (state.kind === "loading") {
+    return (
+      <p className="notice-card" role="status">
+        Loading retrieval reliability...
+      </p>
+    );
+  }
+  if (state.kind === "error") {
+    const admin = state.failure.kind === "admin_only";
+    return (
+      <p
+        className={admin ? "notice-card" : "notice-card notice-danger"}
+        role={admin ? "note" : "alert"}
+      >
+        {state.failure.message}
+        {state.failure.kind === "unauthenticated" ? (
+          <>
+            {" "}
+            <a href={signInHref}>Sign in</a>
+          </>
+        ) : null}
+      </p>
+    );
+  }
+  const r = state.reliability;
+  return (
+    <section className="panel" aria-label="Retrieval reliability counts">
+      <h2>Retrieval reliability (last 30 days)</h2>
+      <p>
+        From <time dateTime={r.windowStartUtc}>{r.windowStartUtc}</time> to{" "}
+        <time dateTime={r.asOfUtc}>{r.asOfUtc}</time>.
+      </p>
+      <table>
+        <caption>Fetch attempts by outcome</caption>
+        <tbody>
+          <tr>
+            <th scope="row">Total attempts</th>
+            <td>{r.totalAttempts}</td>
+          </tr>
+          <tr>
+            <th scope="row">Succeeded</th>
+            <td>{r.succeeded}</td>
+          </tr>
+          <tr>
+            <th scope="row">Failed</th>
+            <td>{r.failed}</td>
+          </tr>
+        </tbody>
+      </table>
+      <table>
+        <caption>Failed fetch attempts by class</caption>
+        <tbody>
+          {FAILURE_CLASSES.map((name) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              <td>{r.failedByClass[name]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
