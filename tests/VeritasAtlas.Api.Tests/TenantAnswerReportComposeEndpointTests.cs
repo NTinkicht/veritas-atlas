@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -197,6 +198,108 @@ public sealed class TenantAnswerReportComposeEndpointTests
             Assert.AreEqual(JsonValueKind.Null, r.GetProperty("report").ValueKind, name);
             Assert.IsFalse(r.GetRawText().Contains(secret), name);
         }
+    }
+
+    private const string ExportPath = "/api/v1/tenant-answers/export";
+
+    private static async Task<HttpResponseMessage> PostTo(HttpClient client, string path, string bearer, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        return await client.SendAsync(request);
+    }
+
+    [TestMethod]
+    public async Task ExportRefusesAnonymousWrongTenantAndWrongRoleBeforeAnyValidation()
+    {
+        var stub = new StubValidator();
+        using var factory = new ApiFactory(stub);
+        using var client = factory.CreateClient();
+        var body = new { claims = new[] { Claim("c1", [RefCurrent]) }, humanVerification = "verified" };
+        using (var anonymous = await client.PostAsJsonAsync(ExportPath, body))
+            Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        foreach (var bearer in new[]
+                 {
+                     Sign("x", ["analyst"], ["not-a-uuid"]),
+                     Sign("x", ["analyst", "admin"], [TenantA.ToString("D")]),
+                     Sign("x", ["guest"], [TenantA.ToString("D")]),
+                 })
+        {
+            using var response = await PostTo(client, ExportPath, bearer, body);
+            Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        // Positive control: the same body with a valid token is exported, so the refusals above are caused by auth alone.
+        using (var ok = await PostTo(client, ExportPath, Sign("x", ["analyst"], [TenantA.ToString("D")]), body))
+            Assert.AreEqual(HttpStatusCode.OK, ok.StatusCode);
+        Assert.AreEqual(1, stub.Calls.Count);
+    }
+
+    [TestMethod]
+    public async Task ExportRejectsInvalidBodiesBeforeAnyValidation()
+    {
+        var stub = new StubValidator();
+        using var factory = new ApiFactory(stub);
+        using var client = factory.CreateClient();
+        using var response = await PostTo(client, ExportPath, Sign("x", ["analyst"], [TenantA.ToString("D")]),
+            new { claims = new[] { Claim("c1", [RefCurrent], text: "  ") }, humanVerification = "verified" });
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "invalid_compose_request");
+        Assert.AreEqual(0, stub.Calls.Count);
+    }
+
+    [TestMethod]
+    public async Task ExportServesTheComposedReportWithAMatchingDigestAndTheSignedTenant()
+    {
+        var stub = new StubValidator();
+        using var factory = new ApiFactory(stub);
+        using var client = factory.CreateClient();
+        var bearer = Sign("x", ["Reviewer"], [TenantA.ToString("D")]);
+        var body = new
+        {
+            tenantId = TenantB,
+            claims = new[] { Claim("h1", [RefStale], current: false, asOf: "2020-01-01", text: "Older rule"), Claim("c1", [RefCurrent], text: "Current rule") },
+            humanVerification = "verified",
+        };
+        var composed = await Ok(client, bearer, body);
+        using var response = await PostTo(client, ExportPath, bearer, body);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("application/json", response.Content.Headers.ContentType!.MediaType);
+        Assert.AreEqual("no-store", response.Headers.CacheControl!.ToString());
+        Assert.AreEqual("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        StringAssert.Contains(response.Content.Headers.ContentDisposition!.ToString(), "attachment");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        Assert.AreEqual($"sha-256=:{Convert.ToBase64String(SHA256.HashData(bytes))}:", response.Headers.GetValues("Content-Digest").Single());
+        var exported = JsonDocument.Parse(bytes).RootElement;
+        Assert.AreEqual(VeritasAtlas.Api.Controllers.TenantAnswerReportComposeController.ExportFormat, exported.GetProperty("format").GetString());
+        Assert.AreEqual(composed.GetProperty("report").GetRawText(), exported.GetProperty("report").GetRawText(), "the export is exactly the composed report");
+        var claims = exported.GetProperty("report").GetProperty("claims").EnumerateArray().ToArray();
+        Assert.AreEqual("stale", claims[1].GetProperty("citations")[0].GetProperty("freshness").GetString());
+        Assert.AreEqual("2020-01-01", claims[1].GetProperty("historicalAsOf").GetString());
+        Assert.IsTrue(stub.Calls.All(c => c.Tenant == TenantA), "the tenant is the signed claim, never the body");
+        var text = Encoding.UTF8.GetString(bytes);
+        Assert.IsFalse(text.Contains(TenantA.ToString("D"), StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(text.Contains(TenantB.ToString("D"), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public async Task ExportOfABlockedAnswerIs409WithCodesOnlyAndNoFile()
+    {
+        var stub = new StubValidator();
+        using var factory = new ApiFactory(stub);
+        using var client = factory.CreateClient();
+        var secret = "SYNTHETIC-CLAIM-TEXT-MUST-NOT-LEAK";
+        using var response = await PostTo(client, ExportPath, Sign("x", ["analyst"], [TenantA.ToString("D")]),
+            new { claims = new[] { Claim("c1", [RefStale], text: secret) }, humanVerification = "verified" });
+        Assert.AreEqual(HttpStatusCode.Conflict, response.StatusCode);
+        var raw = await response.Content.ReadAsStringAsync();
+        Assert.IsFalse(raw.Contains(secret));
+        Assert.IsFalse(response.Headers.Contains("Content-Digest"));
+        Assert.IsNull(response.Content.Headers.ContentDisposition);
+        var r = JsonDocument.Parse(raw).RootElement;
+        Assert.AreEqual("block", r.GetProperty("decision").GetString());
+        Assert.IsTrue(Codes(r).Contains(ServeBlockers.CurrentStateNotCurrent));
+        Assert.AreEqual(JsonValueKind.Null, r.GetProperty("report").ValueKind);
     }
 
     private static async Task<HttpResponseMessage> Post(HttpClient client, string bearer, object body)

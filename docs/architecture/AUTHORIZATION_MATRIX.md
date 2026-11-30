@@ -86,6 +86,7 @@ Source of truth is the test; this table is generated from it.
 | `POST actions/seed/lifecycle` | analyst, intruder |
 | `POST persistence/reset` | operator, analyst, reviewer, publisher, intruder |
 | `POST tenant-answers/compose` | intruder |
+| `POST tenant-answers/export` | intruder |
 | `POST tenant-answers/serve-check` | intruder |
 | `POST tenant-claims/chronology` | intruder |
 | `POST tenant-claims/confidence` | intruder |
