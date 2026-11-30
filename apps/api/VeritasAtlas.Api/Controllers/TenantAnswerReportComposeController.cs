@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using VeritasAtlas.Api.Infrastructure.Auth;
 using VeritasAtlas.Application.Interfaces;
@@ -39,21 +41,52 @@ public sealed class TenantAnswerReportComposeController : ControllerBase
         _validator = validator;
     }
 
+    public const string ExportFormat = "veritas-atlas.answer-report-export/v1";
+
+    public sealed record AnswerReportExport(string Format, string HumanVerificationSource, AnswerReportView Report);
+
     [HttpPost("compose")]
     public async Task<IActionResult> Compose([FromBody] AnswerServeCheckBody? body, CancellationToken cancellationToken)
     {
+        var (error, response) = await ComposeCoreAsync(body, cancellationToken);
+        return error ?? Ok(response);
+    }
+
+    /// <summary>
+    /// VER-P1-05 (#436): downloadable, citation-preserving export of a composed draft report. It runs exactly the compose
+    /// pipeline (signed tenant only, one workflow role, server-resolved evidence, fail-closed serve gate) and only a Serve
+    /// verdict yields a file, carrying an RFC 9530 Content-Digest over the exact body bytes. A blocked answer is 409 with the
+    /// stable blocker codes and no report or claim text.
+    /// </summary>
+    [HttpPost("export")]
+    public async Task<IActionResult> Export([FromBody] AnswerServeCheckBody? body, CancellationToken cancellationToken)
+    {
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        var (error, response) = await ComposeCoreAsync(body, cancellationToken);
+        if (error is not null) return error;
+        if (response!.Report is null) return StatusCode(StatusCodes.Status409Conflict, response);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new AnswerReportExport(ExportFormat, response.HumanVerificationSource, response.Report), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Response.Headers["Content-Digest"] = $"sha-256=:{Convert.ToBase64String(SHA256.HashData(bytes))}:";
+        Response.Headers.ContentDisposition = "attachment; filename=\"answer-report.json\"";
+        return File(bytes, "application/json");
+    }
+
+    private async Task<(IActionResult? Error, AnswerReportComposeResponse? Response)> ComposeCoreAsync(AnswerServeCheckBody? body, CancellationToken cancellationToken)
+    {
         if (TenantClaim.GetTenantId(User) is not { } tenantId)
-            return Error(StatusCodes.Status403Forbidden, "tenant_required", "The access token carries no valid organization tenant.");
+            return (Error(StatusCodes.Status403Forbidden, "tenant_required", "The access token carries no valid organization tenant."), null);
         if (!TenantAnswerServeCheckController.HasExactlyOneRoleIn(User, TenantAnswerServeCheckController.ReaderRoles))
-            return Error(StatusCodes.Status403Forbidden, "role_required", "Exactly one known workflow role is required.");
+            return (Error(StatusCodes.Status403Forbidden, "role_required", "Exactly one known workflow role is required."), null);
 
         if (!TenantAnswerServeCheckController.TryParse(body, out var verification)
             || body!.Claims!.Any(c => string.IsNullOrWhiteSpace(c!.Text) || c.Text.Length > MaxClaimTextLength || c.Text.Any(ch => char.IsControl(ch) && ch is not ('\n' or '\r' or '\t'))))
-            return Error(StatusCodes.Status400BadRequest, "invalid_compose_request", "The request is invalid.");
+            return (Error(StatusCodes.Status400BadRequest, "invalid_compose_request", "The request is invalid."), null);
 
         var claims = await TenantAnswerServeCheckController.ResolveClaimsAsync(_validator, tenantId, body, cancellationToken);
         if (claims is null)
-            return Error(StatusCodes.Status400BadRequest, "invalid_compose_request", "The request is invalid.");
+            return (Error(StatusCodes.Status400BadRequest, "invalid_compose_request", "The request is invalid."), null);
 
         var texts = body.Claims!.ToDictionary(c => c!.ClaimId!, c => c!.Text!, StringComparer.Ordinal);
         var contradictions = (body.Contradictions ?? [])
@@ -70,7 +103,7 @@ public sealed class TenantAnswerReportComposeController : ControllerBase
                     c.ClaimId, c.Text, c.TemporalScope, c.HistoricalAsOf, c.NonCurrentEvidence,
                     c.Citations.Select(x => new AnswerReportCitationView(x.EvidenceRef, x.Freshness)).ToList())).ToList(),
                 composed.Report.Contradictions.Select(k => new AnswerReportContradictionView(k.ContradictionId, k.ClaimIds)).ToList());
-        return Ok(new AnswerReportComposeResponse(
+        return (null, new AnswerReportComposeResponse(
             composed.Verdict.Decision.ToString().ToLowerInvariant(),
             "caller_asserted",
             composed.Verdict.Blockers.Select(b => new AnswerServeBlockerView(b.Code, b.ClaimId, b.Detail)).ToList(),

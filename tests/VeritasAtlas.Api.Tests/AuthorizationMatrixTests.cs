@@ -320,6 +320,7 @@ public sealed class AuthorizationMatrixTests
         "POST api/v1/sources | denied: intruder",
         "POST api/v1/statements | denied: intruder",
         "POST api/v1/tenant-answers/compose | denied: intruder",
+        "POST api/v1/tenant-answers/export | denied: intruder",
         "POST api/v1/tenant-answers/serve-check | denied: intruder",
         "POST api/v1/tenant-claims/chronology | denied: intruder",
         "POST api/v1/tenant-claims/confidence | denied: intruder",
