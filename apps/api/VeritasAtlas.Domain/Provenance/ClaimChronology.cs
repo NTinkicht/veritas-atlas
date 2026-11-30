@@ -3,7 +3,7 @@ namespace VeritasAtlas.Domain.Provenance;
 /// <summary>One claim placed on (or kept off) an entity timeline, with its honest uncertainty flags.</summary>
 public sealed record ChronologyEntry(
     string ClaimId, string EvidenceRef, string? SourceId, string Predicate, bool Negated, string? Value,
-    DateOnly? AsOf, IReadOnlyList<string> Flags, string? DuplicateOfClaimId);
+    DateOnly? AsOf, IReadOnlyList<string> Flags, string? DuplicateOfClaimId, string Subject);
 
 /// <summary>Claims sharing one resolved entity key (or, with a null key, all claims whose entity is unresolved).</summary>
 public sealed record EntityChronology(
@@ -88,7 +88,7 @@ public static class ClaimChronologyBuilder
                 }
             }
             flags.Sort(StringComparer.Ordinal);
-            return new ChronologyEntry(c.ClaimId, c.EvidenceRef, c.SourceId, c.Predicate, c.Negated, c.Value, c.AsOf, flags, duplicateOf);
+            return new ChronologyEntry(c.ClaimId, c.EvidenceRef, c.SourceId, c.Predicate, c.Negated, c.Value, c.AsOf, flags, duplicateOf, c.Subject.Trim());
         }
 
         var dated = members.Where(c => c.AsOf is not null).OrderBy(c => c.AsOf).ThenBy(c => c.ClaimId, StringComparer.Ordinal).Select(ToEntry).ToList();

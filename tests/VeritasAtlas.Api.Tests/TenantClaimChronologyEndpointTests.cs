@@ -113,6 +113,7 @@ public sealed class TenantClaimChronologyEndpointTests
         var unresolved = await Ok(client, bearer, new { claims = new[] { C("a", "5", "2024-01-01", key: null) } });
         Assert.AreEqual(0, unresolved.GetProperty("chronology").GetProperty("entities").GetArrayLength());
         StringAssert.Contains(unresolved.GetProperty("chronology").GetProperty("unlinked").GetRawText(), "entity_unresolved");
+        Assert.AreEqual("Acme Ltd", unresolved.GetProperty("chronology").GetProperty("unlinked").GetProperty("entries")[0].GetProperty("subject").GetString());
     }
 
     [TestMethod]

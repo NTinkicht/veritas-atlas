@@ -98,6 +98,18 @@ public sealed class ClaimChronologyTests
     }
 
     [TestMethod]
+    public void EveryEntryKeepsItsOwnSubject_EvenInTheUnresolvedBucket()
+    {
+        var chronology = ClaimChronologyBuilder.Build([
+            C("a", D1, "5", subject: "Acme", key: null), C("b", D1, "9", subject: "Beta", key: null)]);
+        Assert.AreEqual("Acme", E(chronology, "a").Subject);
+        Assert.AreEqual("Beta", E(chronology, "b").Subject);
+        var swapped = ClaimChronologyBuilder.Build([
+            C("a", D1, "5", subject: "Beta", key: null), C("b", D1, "9", subject: "Acme", key: null)]);
+        Assert.AreNotEqual(System.Text.Json.JsonSerializer.Serialize(chronology), System.Text.Json.JsonSerializer.Serialize(swapped));
+    }
+
+    [TestMethod]
     public void DifferentPredicateOrDate_IsNeitherDuplicateNorDisagreement()
     {
         var chronology = ClaimChronologyBuilder.Build([C("a", D1), C("b", D2, "9"), C("c", D1, "9", pred: "revenue")]);
