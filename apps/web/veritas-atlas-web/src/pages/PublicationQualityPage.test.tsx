@@ -3,20 +3,33 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MalformedQualityResponse, type PublicationQuality } from "../api/tenantQuality";
+import {
+  MalformedQualityResponse,
+  type PublicationQuality,
+  type RetrievalReliability,
+} from "../api/tenantQuality";
 import { PublicationQualityPage } from "./PublicationQualityPage";
 
 // SYNTHETIC fixtures only. The network-facing client is mocked; rendering and failure mapping are real.
 const get = vi.hoisted(() => vi.fn());
+const getRetrieval = vi.hoisted(() => vi.fn());
 vi.mock("../api/tenantQuality", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/tenantQuality")>()),
   getPublicationQuality: get,
+  getRetrievalReliability: getRetrieval,
 }));
 
 const quality: PublicationQuality = {
   asOfUtc: "2027-01-02T03:04:05Z",
   totalRevisions: 11,
-  byState: { Draft: 2, Submitted: 1, ChangesRequested: 0, Approved: 1, Published: 5, Withdrawn: 2 },
+  byState: {
+    Draft: 2,
+    Submitted: 1,
+    ChangesRequested: 0,
+    Approved: 1,
+    Published: 5,
+    Withdrawn: 2,
+  },
   publishedNeedingAttention: 3,
   publishedEvidenceNotCurrent: 2,
   publishedSuperseded: 1,
@@ -24,7 +37,8 @@ const quality: PublicationQuality = {
   publishedDisclosingContradiction: 2,
 };
 
-const httpError = (status: number, message = "server text") => Object.assign(new Error(message), { status });
+const httpError = (status: number, message = "server text") =>
+  Object.assign(new Error(message), { status });
 
 const setup = () =>
   render(
@@ -35,46 +49,145 @@ const setup = () =>
     </QueryClientProvider>,
   );
 
-beforeEach(() => get.mockReset());
+const reliability: RetrievalReliability = {
+  asOfUtc: "2027-01-31T00:00:00Z",
+  windowStartUtc: "2027-01-01T00:00:00Z",
+  totalAttempts: 10,
+  succeeded: 6,
+  failed: 4,
+  failedByClass: {
+    network: 1,
+    timeout: 1,
+    http_status: 2,
+    size_limit: 0,
+    policy_denied: 0,
+  },
+};
+
+beforeEach(() => {
+  get.mockReset();
+  getRetrieval.mockReset();
+  getRetrieval.mockResolvedValue(reliability);
+});
 afterEach(cleanup);
 
 describe("PublicationQualityPage", () => {
   it("renders exactly the server counts as text", async () => {
     get.mockResolvedValue(quality);
     setup();
-    const states = await screen.findByRole("table", { name: "Revisions by lifecycle state" });
-    expect(within(states).getByRole("row", { name: /Published 5/ })).toBeTruthy();
-    expect(within(states).getByRole("row", { name: /Withdrawn 2/ })).toBeTruthy();
-    expect(within(states).getByRole("row", { name: /ChangesRequested 0/ })).toBeTruthy();
-    const attention = screen.getByRole("table", { name: /no longer be served as current/ });
-    expect(within(attention).getByRole("row", { name: /Needing attention 3/ })).toBeTruthy();
-    expect(within(attention).getByRole("row", { name: /Evidence not current 2/ })).toBeTruthy();
-    const disclosing = screen.getByRole("table", { name: "Published revisions disclosing a contradiction" });
-    expect(within(disclosing).getByRole("row", { name: /contradiction disclosure 2/ })).toBeTruthy();
+    const states = await screen.findByRole("table", {
+      name: "Revisions by lifecycle state",
+    });
+    expect(
+      within(states).getByRole("row", { name: /Published 5/ }),
+    ).toBeTruthy();
+    expect(
+      within(states).getByRole("row", { name: /Withdrawn 2/ }),
+    ).toBeTruthy();
+    expect(
+      within(states).getByRole("row", { name: /ChangesRequested 0/ }),
+    ).toBeTruthy();
+    const attention = screen.getByRole("table", {
+      name: /no longer be served as current/,
+    });
+    expect(
+      within(attention).getByRole("row", { name: /Needing attention 3/ }),
+    ).toBeTruthy();
+    expect(
+      within(attention).getByRole("row", { name: /Evidence not current 2/ }),
+    ).toBeTruthy();
+    const disclosing = screen.getByRole("table", {
+      name: "Published revisions disclosing a contradiction",
+    });
+    expect(
+      within(disclosing).getByRole("row", {
+        name: /contradiction disclosure 2/,
+      }),
+    ).toBeTruthy();
     expect(screen.getByRole("note").textContent).toContain("Read-only");
   });
 
   it("shows no numbers when the response is malformed", async () => {
-    get.mockImplementationOnce(() => Promise.reject(new MalformedQualityResponse("byState")));
+    get.mockImplementationOnce(() =>
+      Promise.reject(new MalformedQualityResponse("byState")),
+    );
     setup();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("unexpected response");
-    expect(screen.queryByRole("table")).toBeNull();
+    expect(
+      screen.queryByRole("table", { name: "Revisions by lifecycle state" }),
+    ).toBeNull();
   });
 
   it("shows the fixed forbidden message on 403 without server text", async () => {
-    get.mockImplementationOnce(() => Promise.reject(httpError(403, "leaked detail")));
+    get.mockImplementationOnce(() =>
+      Promise.reject(httpError(403, "leaked detail")),
+    );
     setup();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Your role may not read");
     expect(alert.textContent).not.toContain("leaked");
-    expect(screen.queryByRole("table")).toBeNull();
+    expect(
+      screen.queryByRole("table", { name: "Revisions by lifecycle state" }),
+    ).toBeNull();
   });
 
   it("offers a return-preserving sign-in link on 401", async () => {
     get.mockImplementationOnce(() => Promise.reject(httpError(401)));
     setup();
     const link = await screen.findByRole("link", { name: "Sign in" });
-    expect(link.getAttribute("href")).toBe(`/login?returnTo=${encodeURIComponent("/publication-quality?x=1")}`);
+    expect(link.getAttribute("href")).toBe(
+      `/login?returnTo=${encodeURIComponent("/publication-quality?x=1")}`,
+    );
+  });
+
+  it("renders exactly the server retrieval counts", async () => {
+    get.mockResolvedValue(quality);
+    setup();
+    const outcome = await screen.findByRole("table", {
+      name: "Fetch attempts by outcome",
+    });
+    expect(
+      within(outcome).getByRole("row", { name: /Total attempts 10/ }),
+    ).toBeTruthy();
+    expect(within(outcome).getByRole("row", { name: /Failed 4/ })).toBeTruthy();
+    const classes = screen.getByRole("table", {
+      name: "Failed fetch attempts by class",
+    });
+    expect(
+      within(classes).getByRole("row", { name: /http_status 2/ }),
+    ).toBeTruthy();
+    expect(
+      within(classes).getByRole("row", { name: /size_limit 0/ }),
+    ).toBeTruthy();
+  });
+
+  it("shows a fixed admin-only note on retrieval 403 while publication counts still render", async () => {
+    get.mockResolvedValue(quality);
+    getRetrieval.mockImplementationOnce(() =>
+      Promise.reject(httpError(403, "leaked detail")),
+    );
+    setup();
+    await screen.findByRole("table", { name: "Revisions by lifecycle state" });
+    const note = await screen.findByText(/admins only/);
+    expect(note.textContent).not.toContain("leaked");
+    expect(
+      screen.queryByRole("table", { name: "Fetch attempts by outcome" }),
+    ).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows no retrieval numbers when that response is malformed, publication counts unaffected", async () => {
+    get.mockResolvedValue(quality);
+    getRetrieval.mockImplementationOnce(() =>
+      Promise.reject(new MalformedQualityResponse("totalAttempts")),
+    );
+    setup();
+    await screen.findByRole("table", { name: "Revisions by lifecycle state" });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("unexpected response");
+    expect(
+      screen.queryByRole("table", { name: "Fetch attempts by outcome" }),
+    ).toBeNull();
   });
 });
