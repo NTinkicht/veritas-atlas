@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MalformedQualityResponse,
+  type ParseReliability,
   type PublicationQuality,
   type RetrievalReliability,
 } from "../api/tenantQuality";
@@ -13,10 +14,12 @@ import { PublicationQualityPage } from "./PublicationQualityPage";
 // SYNTHETIC fixtures only. The network-facing client is mocked; rendering and failure mapping are real.
 const get = vi.hoisted(() => vi.fn());
 const getRetrieval = vi.hoisted(() => vi.fn());
+const getParsing = vi.hoisted(() => vi.fn());
 vi.mock("../api/tenantQuality", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/tenantQuality")>()),
   getPublicationQuality: get,
   getRetrievalReliability: getRetrieval,
+  getParseReliability: getParsing,
 }));
 
 const quality: PublicationQuality = {
@@ -64,9 +67,25 @@ const reliability: RetrievalReliability = {
   },
 };
 
+const parsing: ParseReliability = {
+  asOfUtc: "2027-01-31T00:00:00Z",
+  windowStartUtc: "2027-01-01T00:00:00Z",
+  totalRuns: 9,
+  parsedUnverified: 5,
+  failed: 4,
+  failedByClass: {
+    unsupported_format: 1,
+    malformed: 2,
+    oversized: 0,
+    parser_error: 1,
+  },
+};
+
 beforeEach(() => {
   get.mockReset();
   getRetrieval.mockReset();
+  getParsing.mockReset();
+  getParsing.mockResolvedValue(parsing);
   getRetrieval.mockResolvedValue(reliability);
 });
 afterEach(cleanup);
@@ -188,6 +207,64 @@ describe("PublicationQualityPage", () => {
     expect(alert.textContent).toContain("unexpected response");
     expect(
       screen.queryByRole("table", { name: "Fetch attempts by outcome" }),
+    ).toBeNull();
+  });
+
+  it("renders exactly the server parse counts without implying verification", async () => {
+    get.mockResolvedValue(quality);
+    setup();
+    const outcome = await screen.findByRole("table", {
+      name: "Parse runs by outcome",
+    });
+    expect(
+      within(outcome).getByRole("row", { name: /Total runs 9/ }),
+    ).toBeTruthy();
+    expect(
+      within(outcome).getByRole("row", { name: /Parsed, unverified 5/ }),
+    ).toBeTruthy();
+    const classes = screen.getByRole("table", {
+      name: "Failed parse runs by class",
+    });
+    expect(
+      within(classes).getByRole("row", { name: /malformed 2/ }),
+    ).toBeTruthy();
+    expect(
+      within(classes).getByRole("row", { name: /oversized 0/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/A parsed run is not verified evidence/),
+    ).toBeTruthy();
+  });
+
+  it("shows a fixed admin-only note on parse 403 while other counts still render", async () => {
+    get.mockResolvedValue(quality);
+    getParsing.mockImplementationOnce(() =>
+      Promise.reject(httpError(403, "leaked detail")),
+    );
+    setup();
+    await screen.findByRole("table", { name: "Revisions by lifecycle state" });
+    await screen.findByRole("table", { name: "Fetch attempts by outcome" });
+    const note = await screen.findByText(
+      /Parse reliability counts are visible/,
+    );
+    expect(note.textContent).not.toContain("leaked");
+    expect(
+      screen.queryByRole("table", { name: "Parse runs by outcome" }),
+    ).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows no parse numbers when that response is malformed", async () => {
+    get.mockResolvedValue(quality);
+    getParsing.mockImplementationOnce(() =>
+      Promise.reject(new MalformedQualityResponse("totalRuns")),
+    );
+    setup();
+    await screen.findByRole("table", { name: "Revisions by lifecycle state" });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("unexpected response");
+    expect(
+      screen.queryByRole("table", { name: "Parse runs by outcome" }),
     ).toBeNull();
   });
 });
