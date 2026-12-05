@@ -64,4 +64,27 @@ public sealed class TenantQualityController : ControllerBase
         var summary = await _store.GetRetrievalReliabilityAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
         return Ok(summary);
     }
+
+    /// <summary>
+    /// VER-P1-06 slice 5: parse (provenance) outcome counts for the trailing 30 days. Admin-only like
+    /// <c>retrieval</c>: the tenant comes only from the signed token and a refusal never reaches the store.
+    /// </summary>
+    [HttpGet("parsing")]
+    public async Task<IActionResult> GetParsing(CancellationToken cancellationToken)
+    {
+        if (TenantClaim.GetTenantId(User) is not { } tenantId)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "tenant_required", "The access token carries no valid organization tenant."));
+        }
+
+        if (!TenantAdminRole.IsSatisfiedBy(User))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "admin_required", "Only a tenant admin may read parse reliability counts."));
+        }
+
+        var summary = await _store.GetParseReliabilityAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+        return Ok(summary);
+    }
 }
