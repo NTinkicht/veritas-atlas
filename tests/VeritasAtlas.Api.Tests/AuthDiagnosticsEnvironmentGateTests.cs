@@ -49,7 +49,7 @@ public sealed class AuthDiagnosticsEnvironmentGateTests
         using var publicResponse = await client.GetAsync("/api/v1/auth-diagnostics/public");
         Assert.AreEqual(HttpStatusCode.NotFound, publicResponse.StatusCode);
         var body = await publicResponse.Content.ReadAsStringAsync();
-        Assert.IsFalse(body.Contains("JwtIssuer", StringComparison.Ordinal), "diagnostics payload leaked");
+        Assert.IsFalse(body.Contains("JwtIssuer", StringComparison.OrdinalIgnoreCase), "diagnostics payload leaked");
         Assert.IsFalse(body.Contains("\"public\"", StringComparison.Ordinal), "diagnostics payload leaked");
 
         using var protectedResponse = await client.GetAsync("/api/v1/auth-diagnostics/protected");
