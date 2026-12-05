@@ -59,10 +59,20 @@ public sealed class EfTenantQualitySummaryStore : ITenantQualitySummaryStore
               AND jsonb_path_exists(public_citations, '$[*] ? (@.contradictionDisclosure.type() == "string")')
             """).ToListAsync(cancellationToken)).Single();
 
+        // Review queue (slice 7): Submitted revisions nobody is assigned to, and disputes still Open. Both are tenant-bound.
+        var submitted = nameof(LifecycleState.Submitted);
+        var unassigned = await _db.TenantPublicationRevisions.AsNoTracking()
+            .CountAsync(x => x.TenantId == tenantId && x.State == submitted
+                && !_db.TenantPublicationReviewerAssignments.Any(a => a.TenantId == x.TenantId && a.RevisionId == x.Id),
+                cancellationToken);
+        var openDisputes = await _db.TenantPublicationDisputes.AsNoTracking()
+            .CountAsync(x => x.TenantId == tenantId && x.ResolvedAtUtc == null, cancellationToken);
+
         await transaction.CommitAsync(cancellationToken);
 
         return new TenantPublicationQualitySummary(
-            asOfUtc, byState.Values.Sum(), byState, attention, notCurrent, superseded, expired, disclosing);
+            asOfUtc, byState.Values.Sum(), byState, attention, notCurrent, superseded, expired, disclosing,
+            unassigned, openDisputes);
     }
 
     // Stored (wire) spellings of FetchFailureClass, as written by EfTenantFetchAttemptLedger.

@@ -25,6 +25,8 @@ public interface ITenantQualitySummaryStore
 /// not Current, it is superseded, or its expiry has passed as of <paramref name="AsOfUtc"/>.
 /// <paramref name="PublishedDisclosingContradiction"/> counts Published revisions with at least one citation that
 /// carries a contradiction disclosure (VER-P1-06 slice 4); it is a count only.
+/// <paramref name="SubmittedUnassigned"/> counts Submitted revisions with no assigned reviewer and
+/// <paramref name="OpenDisputes"/> counts editorial disputes not yet resolved (VER-P1-06 slice 7, review queue).
 /// </summary>
 public sealed record TenantPublicationQualitySummary(
     DateTime AsOfUtc,
@@ -34,7 +36,9 @@ public sealed record TenantPublicationQualitySummary(
     int PublishedEvidenceNotCurrent,
     int PublishedSuperseded,
     int PublishedExpired,
-    int PublishedDisclosingContradiction = 0);
+    int PublishedDisclosingContradiction = 0,
+    int SubmittedUnassigned = 0,
+    int OpenDisputes = 0);
 
 /// <summary>
 /// Fetch attempts whose <c>AttemptedAtUtc</c> falls in (<paramref name="WindowStartUtc"/>, <paramref name="AsOfUtc"/>].
