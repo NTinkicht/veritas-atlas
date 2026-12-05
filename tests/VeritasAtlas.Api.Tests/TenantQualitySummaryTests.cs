@@ -112,16 +112,27 @@ public sealed class TenantQualitySummaryTests
                 Revision(TenantA, "Published", citations: Cites(disclosure: null)),   // null disclosure: not counted
                 Revision(TenantA, "Withdrawn", citations: Cites(disclosure: "Excluded: not published.")),
                 Revision(TenantB, "Published", citations: Cites(disclosure: "Other tenant.")));
+            // Review queue: A has three Submitted (one already seeded above, two more here); one of the three is assigned.
+            var assigned = Revision(TenantA, "Submitted");
+            db.TenantPublicationRevisions.AddRange(assigned, Revision(TenantA, "Submitted"), Revision(TenantB, "Submitted"));
+            db.TenantPublicationReviewerAssignments.Add(new TenantPublicationReviewerAssignment
+            {
+                TenantId = TenantA, RevisionId = assigned.Id, ReviewerSubject = "synthetic-reviewer",
+                AssignedBy = "synthetic-publisher", AssignedAtUtc = now
+            });
+            db.TenantPublicationDisputes.AddRange(
+                Dispute(TenantA, assigned.Id, resolved: false), Dispute(TenantA, assigned.Id, resolved: false),
+                Dispute(TenantA, assigned.Id, resolved: true), Dispute(TenantB, assigned.Id, resolved: false));
             await db.SaveChangesAsync();
         }
 
         using var response = await TenantInvestigationEvidenceItemTests.Send(client, HttpMethod.Get, Route, Token("publisher", TenantA));
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.AreEqual(15, json.GetProperty("totalRevisions").GetInt32());
+        Assert.AreEqual(17, json.GetProperty("totalRevisions").GetInt32());
         var states = json.GetProperty("byState");
         Assert.AreEqual(2, states.GetProperty("Draft").GetInt32());
-        Assert.AreEqual(1, states.GetProperty("Submitted").GetInt32());
+        Assert.AreEqual(3, states.GetProperty("Submitted").GetInt32());
         Assert.AreEqual(0, states.GetProperty("ChangesRequested").GetInt32());
         Assert.AreEqual(1, states.GetProperty("Approved").GetInt32());
         Assert.AreEqual(8, states.GetProperty("Published").GetInt32());
@@ -132,11 +143,15 @@ public sealed class TenantQualitySummaryTests
         Assert.AreEqual(1, json.GetProperty("publishedExpired").GetInt32());
         Assert.AreEqual(2, json.GetProperty("publishedDisclosingContradiction").GetInt32(),
             "only this tenant's Published revisions with a non-null contradiction disclosure on some citation");
+        Assert.AreEqual(2, json.GetProperty("submittedUnassigned").GetInt32(), "3 Submitted minus the 1 with an assigned reviewer");
+        Assert.AreEqual(2, json.GetProperty("openDisputes").GetInt32(), "2 open of tenant A; the resolved one and tenant B's are excluded");
 
         // Tenant B sees only its own two rows.
         using var other = await TenantInvestigationEvidenceItemTests.Send(client, HttpMethod.Get, Route, Token("operator", TenantB));
         var otherJson = await other.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.AreEqual(3, otherJson.GetProperty("totalRevisions").GetInt32());
+        Assert.AreEqual(4, otherJson.GetProperty("totalRevisions").GetInt32());
+        Assert.AreEqual(1, otherJson.GetProperty("submittedUnassigned").GetInt32());
+        Assert.AreEqual(1, otherJson.GetProperty("openDisputes").GetInt32());
         Assert.AreEqual(1, otherJson.GetProperty("publishedNeedingAttention").GetInt32());
         Assert.AreEqual(1, otherJson.GetProperty("publishedDisclosingContradiction").GetInt32());
 
@@ -224,6 +239,21 @@ public sealed class TenantQualitySummaryTests
         Superseded = superseded,
         ExpiresAtUtc = expires,
         PublicCitationsJson = citations
+    };
+
+    private static TenantPublicationDispute Dispute(Guid tenant, Guid revision, bool resolved) => new()
+    {
+        TenantId = tenant,
+        Id = Guid.NewGuid(),
+        RevisionId = revision,
+        ClientKey = Guid.NewGuid(),
+        DecisionVersion = 1,
+        OpenedBySubject = "synthetic-opener",
+        Reason = "synthetic reason",
+        OpenedAtUtc = DateTime.UtcNow.AddHours(-2),
+        ResolvedBySubject = resolved ? "synthetic-resolver" : null,
+        ResolutionNote = resolved ? "synthetic note" : null,
+        ResolvedAtUtc = resolved ? DateTime.UtcNow.AddHours(-1) : null
     };
 
     private static string Cites(string? disclosure, string? second = null)
