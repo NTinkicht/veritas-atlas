@@ -12,7 +12,23 @@ public interface ITenantSourceRevisionChangeStore
     /// </summary>
     Task<IReadOnlyList<ChangedSourceRevision>> ListChangedAsync(
         Guid tenantId, int maxSources, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Collected investigation evidence of <paramref name="tenantId"/> whose verified retrieval belongs to a currently
+    /// changed source but is not that source's latest retrieval, ordered by investigation then evidence item id, at most
+    /// <paramref name="maxItems"/>. Read-only; ids only.
+    /// </summary>
+    Task<IReadOnlyList<AffectedEvidenceItem>> ListAffectedEvidenceAsync(
+        Guid tenantId, int maxChangedSources, int maxItems, CancellationToken cancellationToken);
 }
+
+/// <summary>Ids only: no note, bytes, URI or collector subject.</summary>
+public sealed record AffectedEvidenceItem(
+    Guid InvestigationId,
+    Guid EvidenceItemId,
+    Guid SourceId,
+    Guid BasisRetrievalId,
+    Guid LatestRetrievalId);
 
 /// <summary>Digests and ids only: no bytes, URI or idempotency key.</summary>
 public sealed record ChangedSourceRevision(

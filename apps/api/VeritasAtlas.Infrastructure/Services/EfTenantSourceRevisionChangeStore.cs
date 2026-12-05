@@ -69,4 +69,34 @@ public sealed class EfTenantSourceRevisionChangeStore : ITenantSourceRevisionCha
 
         return changed;
     }
+
+    public async Task<IReadOnlyList<AffectedEvidenceItem>> ListAffectedEvidenceAsync(
+        Guid tenantId, int maxChangedSources, int maxItems, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxItems, 1);
+        var changed = await ListChangedAsync(tenantId, maxChangedSources, cancellationToken);
+        if (changed.Count == 0) return [];
+
+        var sourceIds = changed.Select(c => c.SourceId).ToList();
+        var latestBySource = changed.ToDictionary(c => c.SourceId, c => c.LatestRetrievalId);
+        var latestIds = changed.Select(c => c.LatestRetrievalId).ToList();
+
+        // Every join leg is pinned to the caller tenant; only ids are selected.
+        var rows = await (
+                from item in _db.TenantInvestigationEvidenceItems.AsNoTracking()
+                join v in _db.TenantEvidenceVerifications.AsNoTracking()
+                    on new { item.TenantId, Id = item.EvidenceVerificationId } equals new { v.TenantId, v.Id }
+                join r in _db.TenantRawRetrievals.AsNoTracking()
+                    on new { v.TenantId, Id = v.RawRetrievalId } equals new { r.TenantId, r.Id }
+                where item.TenantId == tenantId
+                      && sourceIds.Contains(r.SourceEntryId)
+                      && !latestIds.Contains(r.Id)
+                orderby item.InvestigationId, item.Id
+                select new { item.InvestigationId, ItemId = item.Id, SourceId = r.SourceEntryId, BasisId = r.Id })
+            .Take(maxItems)
+            .ToListAsync(cancellationToken);
+
+        return rows.Select(x => new AffectedEvidenceItem(
+            x.InvestigationId, x.ItemId, x.SourceId, x.BasisId, latestBySource[x.SourceId])).ToList();
+    }
 }
