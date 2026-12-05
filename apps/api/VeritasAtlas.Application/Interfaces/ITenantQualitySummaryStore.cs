@@ -13,6 +13,10 @@ public interface ITenantQualitySummaryStore
     /// <summary>VER-P1-06 slice 3: fetch-attempt outcome counts for the trailing window ending at <paramref name="asOfUtc"/>.</summary>
     Task<TenantRetrievalReliabilitySummary> GetRetrievalReliabilityAsync(
         Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken);
+
+    /// <summary>VER-P1-06 slice 5: parse-run outcome counts for the trailing window ending at <paramref name="asOfUtc"/>.</summary>
+    Task<TenantParseReliabilitySummary> GetParseReliabilityAsync(
+        Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -42,5 +46,18 @@ public sealed record TenantRetrievalReliabilitySummary(
     DateTime WindowStartUtc,
     int TotalAttempts,
     int Succeeded,
+    int Failed,
+    IReadOnlyDictionary<string, int> FailedByClass);
+
+/// <summary>
+/// Parse runs whose <c>StartedAtUtc</c> falls in (<paramref name="WindowStartUtc"/>, <paramref name="AsOfUtc"/>].
+/// <paramref name="FailedByClass"/> always holds every parse failure class (zero when absent). Counts only: no
+/// retrieval ids, run keys or evidence references.
+/// </summary>
+public sealed record TenantParseReliabilitySummary(
+    DateTime AsOfUtc,
+    DateTime WindowStartUtc,
+    int TotalRuns,
+    int ParsedUnverified,
     int Failed,
     IReadOnlyDictionary<string, int> FailedByClass);

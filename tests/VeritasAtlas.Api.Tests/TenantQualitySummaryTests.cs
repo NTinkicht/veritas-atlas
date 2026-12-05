@@ -265,6 +265,10 @@ public sealed class TenantQualitySummaryTests
         public Task<TenantRetrievalReliabilitySummary> GetRetrievalReliabilityAsync(
             Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("not under test");
+
+        public Task<TenantParseReliabilitySummary> GetParseReliabilityAsync(
+            Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("not under test");
     }
 
     private sealed class ApiFactory(string? connectionString = null, ITenantQualitySummaryStore? store = null)

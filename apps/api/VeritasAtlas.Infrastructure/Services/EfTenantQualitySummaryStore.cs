@@ -101,4 +101,38 @@ public sealed class EfTenantQualitySummaryStore : ITenantQualitySummaryStore
         return new TenantRetrievalReliabilitySummary(
             asOfUtc, windowStart, succeeded + failedRows.Sum(g => g.Count), succeeded, failedRows.Sum(g => g.Count), byClass);
     }
+
+    // Stored (wire) spellings of ParseFailureClass, as written by EfTenantParseRunLedger.
+    private static readonly string[] ParseFailureClassWireNames =
+        ["unsupported_format", "malformed", "oversized", "parser_error"];
+
+    public async Task<TenantParseReliabilitySummary> GetParseReliabilityAsync(
+        Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken)
+    {
+        if (tenantId == Guid.Empty) throw new ArgumentException("A tenant is required.", nameof(tenantId));
+
+        var windowStart = asOfUtc.AddDays(-ReliabilityWindowDays);
+        var parsedName = "parsed_unverified";
+        var failedName = "failed";
+
+        // One repeatable-read snapshot so total, parsed, failed and the per-class split always agree.
+        await using var transaction = await _db.Database.BeginTransactionAsync(
+            IsolationLevel.RepeatableRead, cancellationToken);
+
+        var grouped = await _db.TenantParseRuns.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.StartedAtUtc > windowStart && x.StartedAtUtc <= asOfUtc)
+            .GroupBy(x => new { x.Outcome, x.FailureClass })
+            .Select(g => new { g.Key.Outcome, g.Key.FailureClass, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        var parsed = grouped.Where(g => g.Outcome == parsedName).Sum(g => g.Count);
+        var failedRows = grouped.Where(g => g.Outcome == failedName).ToList();
+        var byClass = ParseFailureClassWireNames.ToDictionary(
+            name => name, name => failedRows.Where(g => g.FailureClass == name).Sum(g => g.Count));
+
+        return new TenantParseReliabilitySummary(
+            asOfUtc, windowStart, parsed + failedRows.Sum(g => g.Count), parsed, failedRows.Sum(g => g.Count), byClass);
+    }
 }
