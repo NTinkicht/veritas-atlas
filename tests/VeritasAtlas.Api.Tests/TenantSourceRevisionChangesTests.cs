@@ -224,6 +224,76 @@ public sealed class TenantSourceRevisionChangesTests
         Assert.AreEqual(6, await check.TenantRawRetrievals.CountAsync());
     }
 
+    [TestMethod]
+    public async Task AffectedEvidenceIsFoundOnSourcesBeyondTheChangedSourcePageAndReadsOneSnapshotOverRealPostgres()
+    {
+        if (Database() is not { } cs) return;
+        await TenantInvestigationEvidenceItemTests.ResetAsync(cs);
+
+        // 101 changed sources (one more than the page size); qualifying evidence exists only on the last by id.
+        var investigation = Guid.Parse("d0000000-0000-4000-8000-000000000002");
+        await using (var seed = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs)))
+        {
+            await seed.Database.OpenConnectionAsync();
+            await seed.Database.ExecuteSqlRawAsync("SET session_replication_role = replica");
+            for (var i = 1; i <= 101; i++)
+            {
+                var source = Guid.Parse($"c1000000-0000-4000-8000-{i:D12}");
+                var old = Row(TenantA, source, "old" + i, 1);
+                seed.TenantRawRetrievals.AddRange(old, Row(TenantA, source, "new" + i, 2));
+                if (i != 101) continue;
+                var verification = Guid.Parse("e1000000-0000-4000-8000-000000000001");
+                seed.TenantEvidenceVerifications.Add(Verification(TenantA, verification, old.Id));
+                seed.TenantInvestigationEvidenceItems.Add(
+                    Item(TenantA, Guid.Parse("f1000000-0000-4000-8000-000000000001"), investigation, verification));
+            }
+
+            await seed.SaveChangesAsync();
+        }
+
+        var probe = new IsolationProbe();
+        var options = new DbContextOptionsBuilder<VeritasAtlasDbContext>().UseNpgsql(cs).AddInterceptors(probe).Options;
+        await using var db = new VeritasAtlasDbContext(options);
+        var store = new VeritasAtlas.Infrastructure.Services.EfTenantSourceRevisionChangeStore(db);
+        var items = await store.ListAffectedEvidenceAsync(TenantA, 100, 200, CancellationToken.None);
+
+        Assert.AreEqual(1, items.Count, "evidence on a source past the first 100 changed sources must still be listed");
+        Assert.AreEqual(Guid.Parse("c1000000-0000-4000-8000-000000000101"), items[0].SourceId);
+        Assert.IsTrue(probe.Commands > 2, "the scan and the evidence reads were observed");
+        Assert.AreEqual(0, probe.Unpinned, "every read must run in one repeatable-read snapshot");
+    }
+
+    private sealed class IsolationProbe : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public int Commands { get; private set; }
+        public int Unpinned { get; private set; }
+
+        public override System.Data.Common.DbDataReader ReaderExecuted(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandExecutedEventData eventData,
+            System.Data.Common.DbDataReader result)
+        {
+            Record(command);
+            return result;
+        }
+
+        public override ValueTask<System.Data.Common.DbDataReader> ReaderExecutedAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandExecutedEventData eventData,
+            System.Data.Common.DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            Record(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private void Record(System.Data.Common.DbCommand command)
+        {
+            Commands++;
+            if (command.Transaction?.IsolationLevel != System.Data.IsolationLevel.RepeatableRead) Unpinned++;
+        }
+    }
+
     private static TenantEvidenceVerification Verification(Guid tenant, Guid id, Guid retrieval) => new()
     {
         TenantId = tenant, Id = id, ParseRunId = Guid.NewGuid(), RawRetrievalId = retrieval, AttestationId = Guid.NewGuid(),

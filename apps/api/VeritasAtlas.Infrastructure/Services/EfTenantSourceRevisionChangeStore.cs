@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using VeritasAtlas.Application.Interfaces;
 using VeritasAtlas.Infrastructure.Persistence;
@@ -23,8 +24,12 @@ public sealed class EfTenantSourceRevisionChangeStore : ITenantSourceRevisionCha
         _db = db;
     }
 
-    public async Task<IReadOnlyList<ChangedSourceRevision>> ListChangedAsync(
-        Guid tenantId, int maxSources, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<ChangedSourceRevision>> ListChangedAsync(
+        Guid tenantId, int maxSources, CancellationToken cancellationToken) =>
+        ListChangedAfterAsync(tenantId, Guid.Empty, maxSources, cancellationToken);
+
+    private async Task<IReadOnlyList<ChangedSourceRevision>> ListChangedAfterAsync(
+        Guid tenantId, Guid afterSourceId, int maxSources, CancellationToken cancellationToken)
     {
         if (tenantId == Guid.Empty) throw new ArgumentException("A tenant is required.", nameof(tenantId));
         ArgumentOutOfRangeException.ThrowIfLessThan(maxSources, 1);
@@ -33,7 +38,7 @@ public sealed class EfTenantSourceRevisionChangeStore : ITenantSourceRevisionCha
         // Changed), streaming just their ids; each candidate then loads at most MaxRowsPerSource metadata rows, and the scan
         // stops once maxSources changes are found. Old history of unchanged sources is never materialized.
         var changed = new List<ChangedSourceRevision>();
-        var lastId = Guid.Empty;
+        var lastId = afterSourceId;
         while (true)
         {
             var page = await _db.TenantRawRetrievals.AsNoTracking()
@@ -73,30 +78,51 @@ public sealed class EfTenantSourceRevisionChangeStore : ITenantSourceRevisionCha
     public async Task<IReadOnlyList<AffectedEvidenceItem>> ListAffectedEvidenceAsync(
         Guid tenantId, int maxChangedSources, int maxItems, CancellationToken cancellationToken)
     {
+        if (tenantId == Guid.Empty) throw new ArgumentException("A tenant is required.", nameof(tenantId));
         ArgumentOutOfRangeException.ThrowIfLessThan(maxItems, 1);
-        var changed = await ListChangedAsync(tenantId, maxChangedSources, cancellationToken);
-        if (changed.Count == 0) return [];
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxChangedSources, 1);
 
-        var sourceIds = changed.Select(c => c.SourceId).ToList();
-        var latestBySource = changed.ToDictionary(c => c.SourceId, c => c.LatestRetrievalId);
-        var latestIds = changed.Select(c => c.LatestRetrievalId).ToList();
+        // One repeatable-read snapshot for the changed-source scan and every evidence read, so a retrieval stored
+        // concurrently can never make a retrieval look superseded that was latest at the time of the scan. Read-only,
+        // so it takes no row locks; any failure propagates (fail closed).
+        await using var transaction = await _db.Database.BeginTransactionAsync(
+            IsolationLevel.RepeatableRead, cancellationToken);
 
-        // Every join leg is pinned to the caller tenant; only ids are selected.
-        var rows = await (
-                from item in _db.TenantInvestigationEvidenceItems.AsNoTracking()
-                join v in _db.TenantEvidenceVerifications.AsNoTracking()
-                    on new { item.TenantId, Id = item.EvidenceVerificationId } equals new { v.TenantId, v.Id }
-                join r in _db.TenantRawRetrievals.AsNoTracking()
-                    on new { v.TenantId, Id = v.RawRetrievalId } equals new { r.TenantId, r.Id }
-                where item.TenantId == tenantId
-                      && sourceIds.Contains(r.SourceEntryId)
-                      && !latestIds.Contains(r.Id)
-                orderby item.InvestigationId, item.Id
-                select new { item.InvestigationId, ItemId = item.Id, SourceId = r.SourceEntryId, BasisId = r.Id })
-            .Take(maxItems)
-            .ToListAsync(cancellationToken);
+        // The source ceiling is a page size, not a result limit: later sources are paged through until maxItems
+        // evidence rows are found or the changed sources are exhausted.
+        var result = new List<AffectedEvidenceItem>();
+        var after = Guid.Empty;
+        while (result.Count < maxItems)
+        {
+            var changed = await ListChangedAfterAsync(tenantId, after, maxChangedSources, cancellationToken);
+            if (changed.Count == 0) break;
+            after = changed[^1].SourceId;
 
-        return rows.Select(x => new AffectedEvidenceItem(
-            x.InvestigationId, x.ItemId, x.SourceId, x.BasisId, latestBySource[x.SourceId])).ToList();
+            var sourceIds = changed.Select(c => c.SourceId).ToList();
+            var latestBySource = changed.ToDictionary(c => c.SourceId, c => c.LatestRetrievalId);
+            var latestIds = changed.Select(c => c.LatestRetrievalId).ToList();
+
+            // Every join leg is pinned to the caller tenant; only ids are selected.
+            var rows = await (
+                    from item in _db.TenantInvestigationEvidenceItems.AsNoTracking()
+                    join v in _db.TenantEvidenceVerifications.AsNoTracking()
+                        on new { item.TenantId, Id = item.EvidenceVerificationId } equals new { v.TenantId, v.Id }
+                    join r in _db.TenantRawRetrievals.AsNoTracking()
+                        on new { v.TenantId, Id = v.RawRetrievalId } equals new { r.TenantId, r.Id }
+                    where item.TenantId == tenantId
+                          && sourceIds.Contains(r.SourceEntryId)
+                          && !latestIds.Contains(r.Id)
+                    orderby r.SourceEntryId, item.InvestigationId, item.Id
+                    select new { item.InvestigationId, ItemId = item.Id, SourceId = r.SourceEntryId, BasisId = r.Id })
+                .Take(maxItems - result.Count)
+                .ToListAsync(cancellationToken);
+
+            result.AddRange(rows.Select(x => new AffectedEvidenceItem(
+                x.InvestigationId, x.ItemId, x.SourceId, x.BasisId, latestBySource[x.SourceId])));
+            if (changed.Count < maxChangedSources) break;
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return result;
     }
 }
