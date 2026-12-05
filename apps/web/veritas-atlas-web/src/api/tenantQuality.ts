@@ -270,3 +270,127 @@ export function classifyRetrievalFailure(
       : "You appear to be offline. Reconnect and try again.",
   };
 }
+
+// VER-P1-06 slice 6: read-only client for GET /api/v1/tenant-quality/parsing (admin only, counts only).
+
+export const TENANT_PARSE_QUALITY_PATH = "/api/v1/tenant-quality/parsing";
+
+export const PARSE_FAILURE_CLASSES = [
+  "unsupported_format",
+  "malformed",
+  "oversized",
+  "parser_error",
+] as const;
+export type ParseFailureClassName = (typeof PARSE_FAILURE_CLASSES)[number];
+
+export type ParseReliability = {
+  asOfUtc: string;
+  windowStartUtc: string;
+  totalRuns: number;
+  parsedUnverified: number;
+  failed: number;
+  failedByClass: Record<ParseFailureClassName, number>;
+};
+
+export function parseParseReliability(raw: unknown): ParseReliability {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new MalformedQualityResponse("object");
+  const r = raw as Record<string, unknown>;
+  const asOfUtc = r.asOfUtc;
+  const windowStartUtc = r.windowStartUtc;
+  if (typeof asOfUtc !== "string" || Number.isNaN(Date.parse(asOfUtc)))
+    throw new MalformedQualityResponse("asOfUtc");
+  if (
+    typeof windowStartUtc !== "string" ||
+    Number.isNaN(Date.parse(windowStartUtc))
+  ) {
+    throw new MalformedQualityResponse("windowStartUtc");
+  }
+  if (Date.parse(windowStartUtc) >= Date.parse(asOfUtc))
+    throw new MalformedQualityResponse("window");
+  const classes = r.failedByClass;
+  if (
+    typeof classes !== "object" ||
+    classes === null ||
+    Array.isArray(classes)
+  ) {
+    throw new MalformedQualityResponse("failedByClass");
+  }
+  const c = classes as Record<string, unknown>;
+  if (Object.keys(c).length !== PARSE_FAILURE_CLASSES.length)
+    throw new MalformedQualityResponse("failedByClass keys");
+  const failedByClass = {} as Record<ParseFailureClassName, number>;
+  for (const name of PARSE_FAILURE_CLASSES)
+    failedByClass[name] = count(c, name);
+
+  const totalRuns = count(r, "totalRuns");
+  const parsedUnverified = count(r, "parsedUnverified");
+  const failed = count(r, "failed");
+  if (parsedUnverified + failed !== totalRuns)
+    throw new MalformedQualityResponse("totalRuns");
+  if (
+    PARSE_FAILURE_CLASSES.reduce(
+      (acc, name) => acc + failedByClass[name],
+      0,
+    ) !== failed
+  ) {
+    throw new MalformedQualityResponse("failed");
+  }
+  return {
+    asOfUtc,
+    windowStartUtc,
+    totalRuns,
+    parsedUnverified,
+    failed,
+    failedByClass,
+  };
+}
+
+export async function getParseReliability(): Promise<ParseReliability> {
+  return parseParseReliability(
+    await apiGet<unknown>(TENANT_PARSE_QUALITY_PATH),
+  );
+}
+
+export type ParseFailure = {
+  kind: "admin_only" | "unauthenticated" | "offline" | "server" | "malformed";
+  message: string;
+};
+
+// Fixed messages only: server text is never echoed. A 403 is the expected answer for a non-admin role.
+export function classifyParseFailure(
+  error: unknown,
+  online: boolean = true,
+): ParseFailure {
+  if (error instanceof MalformedQualityResponse)
+    return { kind: "malformed", message: error.message };
+  const status =
+    typeof error === "object" && error !== null
+      ? (error as { status?: unknown }).status
+      : undefined;
+  if (status === 403) {
+    return {
+      kind: "admin_only",
+      message:
+        "Parse reliability counts are visible to organization admins only.",
+    };
+  }
+  if (status === 401) {
+    return {
+      kind: "unauthenticated",
+      message: "Your session has ended or is not valid. Sign in again.",
+    };
+  }
+  if (typeof status === "number") {
+    return {
+      kind: "server",
+      message: `The parse reliability counts failed to load (HTTP ${status}). Nothing is shown rather than a guess.`,
+    };
+  }
+  return {
+    kind: "offline",
+    message: online
+      ? "The parse reliability counts could not be reached. Check your connection and try again."
+      : "You appear to be offline. Reconnect and try again.",
+  };
+}

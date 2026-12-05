@@ -1,6 +1,9 @@
 import {
   FAILURE_CLASSES,
   LIFECYCLE_STATES,
+  PARSE_FAILURE_CLASSES,
+  type ParseFailure,
+  type ParseReliability,
   type PublicationQuality,
   type QualityFailure,
   type RetrievalFailure,
@@ -177,6 +180,86 @@ export function RetrievalReliabilityResult({
           ))}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+export type ParseState =
+  | { kind: "loading" }
+  | { kind: "error"; failure: ParseFailure }
+  | { kind: "loaded"; reliability: ParseReliability };
+
+export function ParseReliabilityResult({
+  state,
+  signInHref,
+}: {
+  state: ParseState;
+  signInHref: string;
+}) {
+  if (state.kind === "loading") {
+    return (
+      <p className="notice-card" role="status">
+        Loading parse reliability...
+      </p>
+    );
+  }
+  if (state.kind === "error") {
+    const admin = state.failure.kind === "admin_only";
+    return (
+      <p
+        className={admin ? "notice-card" : "notice-card notice-danger"}
+        role={admin ? "note" : "alert"}
+      >
+        {state.failure.message}
+        {state.failure.kind === "unauthenticated" ? (
+          <>
+            {" "}
+            <a href={signInHref}>Sign in</a>
+          </>
+        ) : null}
+      </p>
+    );
+  }
+  const r = state.reliability;
+  return (
+    <section className="panel" aria-label="Parse reliability counts">
+      <h2>Parse reliability (last 30 days)</h2>
+      <p>
+        From <time dateTime={r.windowStartUtc}>{r.windowStartUtc}</time> to{" "}
+        <time dateTime={r.asOfUtc}>{r.asOfUtc}</time>.
+      </p>
+      <table>
+        <caption>Parse runs by outcome</caption>
+        <tbody>
+          <tr>
+            <th scope="row">Total runs</th>
+            <td>{r.totalRuns}</td>
+          </tr>
+          <tr>
+            <th scope="row">Parsed, unverified</th>
+            <td>{r.parsedUnverified}</td>
+          </tr>
+          <tr>
+            <th scope="row">Failed</th>
+            <td>{r.failed}</td>
+          </tr>
+        </tbody>
+      </table>
+      <table>
+        <caption>Failed parse runs by class</caption>
+        <tbody>
+          {PARSE_FAILURE_CLASSES.map((name) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              <td>{r.failedByClass[name]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="notice-card">
+        A parsed run is not verified evidence: no evidence reference is shown or
+        implied here.
+      </p>
     </section>
   );
 }

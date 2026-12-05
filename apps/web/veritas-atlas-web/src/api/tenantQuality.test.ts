@@ -6,6 +6,8 @@ import {
   classifyRetrievalFailure,
   parsePublicationQuality,
   parseRetrievalReliability,
+  parseParseReliability,
+  classifyParseFailure,
 } from "./tenantQuality";
 
 // SYNTHETIC fixtures only.
@@ -183,6 +185,64 @@ describe("retrieval reliability parsing", () => {
     );
     expect(classifyRetrievalFailure({ status: 500 }).kind).toBe("server");
     expect(classifyRetrievalFailure(new Error("x"), false).message).toContain(
+      "offline",
+    );
+  });
+});
+
+const parsing = {
+  asOfUtc: "2027-01-31T00:00:00Z",
+  windowStartUtc: "2027-01-01T00:00:00Z",
+  totalRuns: 9,
+  parsedUnverified: 5,
+  failed: 4,
+  failedByClass: {
+    unsupported_format: 1,
+    malformed: 2,
+    oversized: 0,
+    parser_error: 1,
+  },
+};
+
+describe("parse reliability parsing", () => {
+  it("accepts a consistent response", () => {
+    const r = parseParseReliability(parsing);
+    expect(r.failed).toBe(4);
+    expect(r.failedByClass.malformed).toBe(2);
+  });
+
+  it.each([
+    ["total != parsed + failed", { ...parsing, totalRuns: 10 }],
+    [
+      "class sum != failed",
+      {
+        ...parsing,
+        failedByClass: { ...parsing.failedByClass, malformed: 3 },
+      },
+    ],
+    [
+      "unknown class",
+      { ...parsing, failedByClass: { ...parsing.failedByClass, other: 0 } },
+    ],
+    ["missing class", { ...parsing, failedByClass: { malformed: 4 } }],
+    ["negative count", { ...parsing, parsedUnverified: -1, totalRuns: 3 }],
+    [
+      "window not before as-of",
+      { ...parsing, windowStartUtc: parsing.asOfUtc },
+    ],
+    ["bad date", { ...parsing, asOfUtc: "nope" }],
+    ["array", []],
+  ])("rejects %s", (_name, body) => {
+    expect(() => parseParseReliability(body)).toThrow(MalformedQualityResponse);
+  });
+
+  it("maps failures to fixed messages", () => {
+    const forbidden = classifyParseFailure({ status: 403, message: "leak" });
+    expect(forbidden.kind).toBe("admin_only");
+    expect(forbidden.message).not.toContain("leak");
+    expect(classifyParseFailure({ status: 401 }).kind).toBe("unauthenticated");
+    expect(classifyParseFailure({ status: 500 }).kind).toBe("server");
+    expect(classifyParseFailure(new Error("x"), false).message).toContain(
       "offline",
     );
   });

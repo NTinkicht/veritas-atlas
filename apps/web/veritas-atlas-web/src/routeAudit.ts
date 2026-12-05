@@ -6,18 +6,24 @@ export type RouteAudit = { verdict: Verdict; backing: string };
 // production (routes.tsx). docs/architecture/WEB_SURFACE_AUDIT.md mirrors this table.
 const REAL: Record<string, string> = {
   "/": "none (navigation landing page, no data claims)",
-  "/dashboard": "/api/v1/cases, /claims, /contradictions, /workflow-audit/entries (scenario snapshot only in Development)",
+  "/dashboard":
+    "/api/v1/cases, /claims, /contradictions, /workflow-audit/entries (scenario snapshot only in Development)",
   "/login": "/api/v1/auth/login",
-  "/public/publications/:id": "/api/v1/public/publications/{id} (anonymous, credential-free, fail-closed)",
+  "/public/publications/:id":
+    "/api/v1/public/publications/{id} (anonymous, credential-free, fail-closed)",
   "/evidence-search": "/api/v1/tenant-evidence/search",
   "/evidence/:id": "/api/v1/tenant-evidence/detail",
-  "/investigations": "/api/v1/tenant-investigations, /tenant-investigations/{id}/evidence-items",
-  "/publication-revisions": "/api/v1/tenant-publication-revisions/{id}, /transitions",
+  "/investigations":
+    "/api/v1/tenant-investigations, /tenant-investigations/{id}/evidence-items",
+  "/publication-revisions":
+    "/api/v1/tenant-publication-revisions/{id}, /transitions",
   "/claim-confidence": "/api/v1/tenant-claims/confidence",
   "/answer-report": "/api/v1/tenant-answers/compose",
   "/audit-events": "/api/v1/tenant-audit-events",
-  "/publication-quality": "/api/v1/tenant-quality/publications, /tenant-quality/retrieval",
-  "/statement-classification": "/api/v1/tenant-evidence/statement-classification",
+  "/publication-quality":
+    "/api/v1/tenant-quality/publications, /tenant-quality/retrieval, /tenant-quality/parsing",
+  "/statement-classification":
+    "/api/v1/tenant-evidence/statement-classification",
   "/claim-candidates": "/api/v1/tenant-evidence/claim-candidates",
   "/sources": "/api/v1/tenant-sources",
   "/citation-inspector": "/api/v1/tenant-claims/validate-evidence",
@@ -36,9 +42,12 @@ const REAL: Record<string, string> = {
 };
 
 const SEEDED: Record<string, string> = {
-  "/persistence": "/api/v1/persistence/snapshot|reset: scenario snapshot of the seeded workflow scenario",
-  "/persistence-console": "/api/v1/persistence/snapshot|reset: scenario snapshot of the seeded workflow scenario",
-  "/operational-actions": "SeededWorkflowHarness runs the scripted seeded workflow (api/seededWorkflow.ts, api/workflowSeed.ts)",
+  "/persistence":
+    "/api/v1/persistence/snapshot|reset: scenario snapshot of the seeded workflow scenario",
+  "/persistence-console":
+    "/api/v1/persistence/snapshot|reset: scenario snapshot of the seeded workflow scenario",
+  "/operational-actions":
+    "SeededWorkflowHarness runs the scripted seeded workflow (api/seededWorkflow.ts, api/workflowSeed.ts)",
 };
 
 // Placeholder shells: fixed "Stable production shell." text, no data fetch.
@@ -136,13 +145,19 @@ const DEAD: string[] = [
   "/resolution-board",
 ];
 
-const entries = (verdict: Verdict, map: Record<string, string>): [string, RouteAudit][] =>
+const entries = (
+  verdict: Verdict,
+  map: Record<string, string>,
+): [string, RouteAudit][] =>
   Object.entries(map).map(([p, backing]) => [p, { verdict, backing }]);
 
 export const ROUTE_AUDIT: Record<string, RouteAudit> = Object.fromEntries([
   ...entries("REAL", REAL),
   ...entries("SEEDED-OR-DEMO", SEEDED),
-  ...DEAD.map((p): [string, RouteAudit] => [p, { verdict: "DEAD", backing: "none (placeholder shell)" }]),
+  ...DEAD.map((p): [string, RouteAudit] => [
+    p,
+    { verdict: "DEAD", backing: "none (placeholder shell)" },
+  ]),
 ]);
 
 export function isMounted(path: string, dev: boolean): boolean {
