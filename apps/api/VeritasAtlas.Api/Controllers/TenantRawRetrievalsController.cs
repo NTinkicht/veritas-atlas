@@ -130,6 +130,38 @@ public sealed class TenantRawRetrievalsController : ControllerBase
             c.DigestTransitions)).ToList());
     }
 
+    /// <summary>Server-side ceiling on the affected-evidence list.</summary>
+    public const int MaxAffectedEvidence = 200;
+
+    /// <summary>
+    /// VER-P1-03: lists the caller tenant's collected investigation evidence whose verified retrieval was superseded
+    /// by a newer, different revision of its source. Same fail-closed gate as <see cref="RevisionChanges"/>; ids only.
+    /// Read-only: it raises no alert and rewrites or withdraws no report.
+    /// </summary>
+    [HttpGet("revision-changes/affected-evidence")]
+    public async Task<IActionResult> AffectedEvidence(CancellationToken cancellationToken)
+    {
+        if (TenantClaim.GetTenantId(User) is not { } tenantId)
+            return Error(StatusCodes.Status403Forbidden, "tenant_required",
+                "The access token carries no valid organization tenant.");
+
+        var actor = User.FindFirstValue(ClaimTypes.Name);
+        if (string.IsNullOrWhiteSpace(actor)
+            || actor.Length > TenantAuditEventLimits.MaxSubjectLength
+            || actor.Any(char.IsControl))
+            return Error(StatusCodes.Status403Forbidden, "actor_required",
+                "The access token carries no usable subject name.");
+
+        if (!TenantAdminRole.IsSatisfiedBy(User))
+            return Error(StatusCodes.Status403Forbidden, "admin_required",
+                "Only a tenant admin may read affected evidence.");
+
+        var items = await _changes.ListAffectedEvidenceAsync(
+            tenantId, MaxChangedSources, MaxAffectedEvidence, cancellationToken);
+        return Ok(items.Select(i => new AffectedEvidenceResponse(
+            i.InvestigationId, i.EvidenceItemId, i.SourceId, i.BasisRetrievalId, i.LatestRetrievalId)).ToList());
+    }
+
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
     {
@@ -187,3 +219,11 @@ public sealed record SourceRevisionChangeResponse(
     Guid PreviousRetrievalId,
     string PreviousSha256,
     int DigestTransitions);
+
+/// <summary>Ids only; never the note, bytes, URI or collector subject.</summary>
+public sealed record AffectedEvidenceResponse(
+    Guid InvestigationId,
+    Guid EvidenceItemId,
+    Guid SourceId,
+    Guid BasisRetrievalId,
+    Guid LatestRetrievalId);
