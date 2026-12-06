@@ -24,6 +24,8 @@ export type PublicationQuality = {
   publishedSuperseded: number;
   publishedExpired: number;
   publishedDisclosingContradiction: number;
+  submittedUnassigned: number;
+  openDisputes: number;
 };
 
 export class MalformedQualityResponse extends Error {
@@ -91,6 +93,12 @@ export function parsePublicationQuality(raw: unknown): PublicationQuality {
     throw new MalformedQualityResponse("attention below a component");
   }
 
+  const submittedUnassigned = count(r, "submittedUnassigned");
+  const openDisputes = count(r, "openDisputes");
+  // Unassigned revisions are a subset of the Submitted ones.
+  if (submittedUnassigned > byState.Submitted)
+    throw new MalformedQualityResponse("unassigned exceeds submitted");
+
   return {
     asOfUtc,
     totalRevisions,
@@ -100,6 +108,8 @@ export function parsePublicationQuality(raw: unknown): PublicationQuality {
     publishedSuperseded,
     publishedExpired,
     publishedDisclosingContradiction,
+    submittedUnassigned,
+    openDisputes,
   };
 }
 

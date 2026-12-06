@@ -27,6 +27,8 @@ const good = {
   publishedSuperseded: 1,
   publishedExpired: 1,
   publishedDisclosingContradiction: 2,
+  submittedUnassigned: 1,
+  openDisputes: 3,
 };
 
 describe("publication quality parsing", () => {
@@ -35,6 +37,8 @@ describe("publication quality parsing", () => {
     expect(q.byState.Published).toBe(5);
     expect(q.publishedNeedingAttention).toBe(3);
     expect(q.publishedDisclosingContradiction).toBe(2);
+    expect(q.submittedUnassigned).toBe(1);
+    expect(q.openDisputes).toBe(3);
     expect(Object.keys(q.byState)).toEqual([...LIFECYCLE_STATES]);
   });
 
@@ -48,6 +52,8 @@ describe("publication quality parsing", () => {
       publishedSuperseded: 0,
       publishedExpired: 0,
       publishedDisclosingContradiction: 0,
+      submittedUnassigned: 0,
+      openDisputes: 0,
     };
     expect(parsePublicationQuality(zero).totalRevisions).toBe(0);
   });
@@ -91,6 +97,12 @@ describe("publication quality parsing", () => {
       "disclosure count exceeds published",
       { ...good, publishedDisclosingContradiction: 6 },
     ],
+    ["unassigned missing", { ...good, submittedUnassigned: undefined }],
+    ["unassigned negative", { ...good, submittedUnassigned: -1 }],
+    ["unassigned exceeds submitted", { ...good, submittedUnassigned: 2 }],
+    ["disputes missing", { ...good, openDisputes: undefined }],
+    ["disputes fractional", { ...good, openDisputes: 0.5 }],
+    ["disputes string", { ...good, openDisputes: "3" }],
     ["attention below a component", { ...good, publishedNeedingAttention: 1 }],
   ])("rejects %s whole", (_n, body) => {
     expect(() => parsePublicationQuality(body)).toThrow(

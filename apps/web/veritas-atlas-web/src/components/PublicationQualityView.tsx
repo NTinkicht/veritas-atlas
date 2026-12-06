@@ -100,6 +100,19 @@ export function PublicationQualityResult({
           </tr>
         </tbody>
       </table>
+      <table>
+        <caption>Review queue</caption>
+        <tbody>
+          <tr>
+            <th scope="row">Submitted, no reviewer assigned</th>
+            <td>{q.submittedUnassigned}</td>
+          </tr>
+          <tr>
+            <th scope="row">Open disputes</th>
+            <td>{q.openDisputes}</td>
+          </tr>
+        </tbody>
+      </table>
       <p className="notice-card" role="note">
         Read-only counts for your organization only. A revision can count under
         more than one reason.
