@@ -548,6 +548,9 @@ public sealed class ScheduledRefreshTests
                     FetchFailureClass.HttpStatus, 503, null), tenantAuditSubject, default);
                 failing.Add(f.Id);
             }
+            var upper = await sources.CreateAsync(TenantB, "HTTPS://records.example.org/Upper", tenantAuditSubject, default);
+            await policies.ProposeAsync(TenantB, upper!.Id, new SourceFetchPolicy(
+                "2026-10.1", "dz", "court_record", ["records.example.org"], ["https"], [443], 1), true, tenantAuditSubject, default);
             var plain = await sources.CreateAsync(TenantB, "gazette.example/register", tenantAuditSubject, default);
             await policies.ProposeAsync(TenantB, plain!.Id, new SourceFetchPolicy(
                 "2026-10.1", "dz", "court_record", ["gazette.example"], ["https"], [443], 1), true, tenantAuditSubject, default);
@@ -555,6 +558,10 @@ public sealed class ScheduledRefreshTests
         await using var read2 = new VeritasAtlasDbContext(options);
         var window = await new EfRefreshCandidateStore(read2).ListWithPolicyAsync(5, default);
         Assert.IsFalse(window.Any(c => c.CanonicalKey == "gazette.example/register"), "non-URL keys are excluded before the limit");
+        var wide = await new EfRefreshCandidateStore(read2).ListWithPolicyAsync(50, default);
+        var up = wide.SingleOrDefault(c => c.CanonicalKey == "HTTPS://records.example.org/Upper");
+        Assert.IsNotNull(up, "an upper-case scheme is eligible exactly as SourceRefreshLocator accepts it (path case preserved)");
+        Assert.AreEqual("HTTPS://records.example.org/Upper", up.RefreshLocator);
         Assert.AreEqual(5, window.Count);
         Assert.AreEqual("https://records.example.dz/never", window[0].CanonicalKey, "never-attempted source first");
         Assert.IsFalse(window.Take(1).Any(c => failing.Contains(c.SourceId)));
