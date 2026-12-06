@@ -87,4 +87,28 @@ public sealed class TenantQualityController : ControllerBase
         var summary = await _store.GetParseReliabilityAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
         return Ok(summary);
     }
+
+    /// <summary>
+    /// VER-P1-06 slice 8: research coverage counts (investigations with and without collected evidence). Admin-only
+    /// like <c>retrieval</c> and <c>parsing</c>: investigations are private to their owners, so only an aggregate
+    /// count reaches the admin, the tenant comes only from the signed token and a refusal never reaches the store.
+    /// </summary>
+    [HttpGet("coverage")]
+    public async Task<IActionResult> GetCoverage(CancellationToken cancellationToken)
+    {
+        if (TenantClaim.GetTenantId(User) is not { } tenantId)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "tenant_required", "The access token carries no valid organization tenant."));
+        }
+
+        if (!TenantAdminRole.IsSatisfiedBy(User))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "admin_required", "Only a tenant admin may read research coverage counts."));
+        }
+
+        var summary = await _store.GetCoverageAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+        return Ok(summary);
+    }
 }

@@ -145,4 +145,29 @@ public sealed class EfTenantQualitySummaryStore : ITenantQualitySummaryStore
         return new TenantParseReliabilitySummary(
             asOfUtc, windowStart, parsed + failedRows.Sum(g => g.Count), parsed, failedRows.Sum(g => g.Count), byClass);
     }
+
+    public async Task<TenantCoverageSummary> GetCoverageAsync(
+        Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken)
+    {
+        if (tenantId == Guid.Empty) throw new ArgumentException("A tenant is required.", nameof(tenantId));
+
+        // One repeatable-read snapshot so the three counts always agree with each other.
+        await using var transaction = await _db.Database.BeginTransactionAsync(
+            IsolationLevel.RepeatableRead, cancellationToken);
+
+        var total = await _db.TenantInvestigations.AsNoTracking()
+            .CountAsync(x => x.TenantId == tenantId, cancellationToken);
+        var withEvidence = await _db.TenantInvestigations.AsNoTracking()
+            .CountAsync(x => x.TenantId == tenantId
+                && _db.TenantInvestigationEvidenceItems.Any(i => i.TenantId == x.TenantId && i.InvestigationId == x.Id),
+                cancellationToken);
+        var items = await _db.TenantInvestigationEvidenceItems.AsNoTracking()
+            .CountAsync(x => x.TenantId == tenantId
+                && _db.TenantInvestigations.Any(v => v.TenantId == x.TenantId && v.Id == x.InvestigationId),
+                cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        return new TenantCoverageSummary(asOfUtc, total, withEvidence, total - withEvidence, items);
+    }
 }

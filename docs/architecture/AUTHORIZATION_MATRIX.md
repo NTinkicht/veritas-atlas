@@ -31,6 +31,7 @@ query -> evidence -> claims -> review -> publication:
 - Quality counts (`GET tenant-quality/publications`, VER-P1-06 slice 1): every lifecycle role may read tenant-scoped revision counts by state and the number of Published revisions whose evidence is not Current, superseded or expired; the response carries counts only, never ids or text, and never another tenant's rows.
 - Retrieval reliability (`GET tenant-quality/retrieval`, VER-P1-06 slice 3): admin only, like the fetch-attempt list; trailing 30-day counts of fetch attempts (succeeded, failed, failed by class), counts only, never URIs, source ids or another tenant's rows.
 - Parse reliability (`GET tenant-quality/parsing`, VER-P1-06 slice 5): admin only, like retrieval reliability; trailing 30-day counts of parse runs (parsed unverified, failed, failed by class), counts only, never run keys, retrieval ids or another tenant's rows.
+- Research coverage (`GET tenant-quality/coverage`, VER-P1-06 slice 8): admin only, like retrieval reliability; counts of the tenant's investigations with and without collected evidence and of collected evidence items, counts only, never investigation ids, titles, subjects or notes; the tenant comes only from the token.
 - Publication comments (add, list): every lifecycle role (operator, analyst, reviewer, publisher) may add and read, matching who can already read the revision; the history is append-only and tenant-internal (never served to the public reader), a retried add with the same client key is idempotent, and comments never change what any role may do in the lifecycle.
 - Publication decision disputes (open, list, resolve): every lifecycle role may open and read a dispute of a decision of a revision it can read; only a reviewer or publisher may resolve, never the subject who opened it, and a dispute resolves exactly once; disputes are append-only apart from that one resolution, tenant-internal (never served to the public reader), and never change what any role may do in the lifecycle.
 - Publication reviewer assignment (assign, clear, get): only a publisher may write, every lifecycle role may read; the revision author cannot be assigned, a decided revision (Approved, Published, Withdrawn) refuses changes, and the assignment never changes what any role may do in the lifecycle.
@@ -86,6 +87,7 @@ Source of truth is the test; this table is generated from it.
 | `GET tenant-quality/publications` | admin, intruder |
 | `GET tenant-quality/retrieval` | operator, analyst, reviewer, publisher, intruder |
 | `GET tenant-quality/parsing` | operator, analyst, reviewer, publisher, intruder |
+| `GET tenant-quality/coverage` | operator, analyst, reviewer, publisher, intruder |
 | `GET tenant-raw-retrievals` | operator, analyst, reviewer, publisher, intruder |
 | `GET tenant-raw-retrievals/revision-status` | operator, analyst, reviewer, publisher, intruder |
 | `GET tenant-raw-retrievals/{id:guid}` | operator, analyst, reviewer, publisher, intruder |
