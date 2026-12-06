@@ -17,6 +17,10 @@ public interface ITenantQualitySummaryStore
     /// <summary>VER-P1-06 slice 5: parse-run outcome counts for the trailing window ending at <paramref name="asOfUtc"/>.</summary>
     Task<TenantParseReliabilitySummary> GetParseReliabilityAsync(
         Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken);
+
+    /// <summary>VER-P1-06 slice 8: how many investigations have collected verified evidence.</summary>
+    Task<TenantCoverageSummary> GetCoverageAsync(
+        Guid tenantId, DateTime asOfUtc, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -65,3 +69,15 @@ public sealed record TenantParseReliabilitySummary(
     int ParsedUnverified,
     int Failed,
     IReadOnlyDictionary<string, int> FailedByClass);
+
+/// <summary>
+/// Research coverage of the caller tenant: <paramref name="InvestigationsWithEvidence"/> counts investigations that
+/// have at least one collected evidence item, <paramref name="EvidenceItems"/> the collected items overall. Counts
+/// only: no investigation ids, titles, subjects or notes.
+/// </summary>
+public sealed record TenantCoverageSummary(
+    DateTime AsOfUtc,
+    int TotalInvestigations,
+    int InvestigationsWithEvidence,
+    int InvestigationsWithoutEvidence,
+    int EvidenceItems);
