@@ -7,6 +7,7 @@ import {
   MalformedQualityResponse,
   type ParseReliability,
   type PublicationQuality,
+  type ResearchCoverage,
   type RetrievalReliability,
 } from "../api/tenantQuality";
 import { PublicationQualityPage } from "./PublicationQualityPage";
@@ -15,11 +16,13 @@ import { PublicationQualityPage } from "./PublicationQualityPage";
 const get = vi.hoisted(() => vi.fn());
 const getRetrieval = vi.hoisted(() => vi.fn());
 const getParsing = vi.hoisted(() => vi.fn());
+const getCoverage = vi.hoisted(() => vi.fn());
 vi.mock("../api/tenantQuality", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/tenantQuality")>()),
   getPublicationQuality: get,
   getRetrievalReliability: getRetrieval,
   getParseReliability: getParsing,
+  getResearchCoverage: getCoverage,
 }));
 
 const quality: PublicationQuality = {
@@ -83,7 +86,17 @@ const parsing: ParseReliability = {
   },
 };
 
+const coverage: ResearchCoverage = {
+  asOfUtc: "2027-01-31T00:00:00Z",
+  totalInvestigations: 5,
+  investigationsWithEvidence: 3,
+  investigationsWithoutEvidence: 2,
+  evidenceItems: 7,
+};
+
 beforeEach(() => {
+  getCoverage.mockReset();
+  getCoverage.mockResolvedValue(coverage);
   get.mockReset();
   getRetrieval.mockReset();
   getParsing.mockReset();
@@ -276,6 +289,61 @@ describe("PublicationQualityPage", () => {
     expect(alert.textContent).toContain("unexpected response");
     expect(
       screen.queryByRole("table", { name: "Parse runs by outcome" }),
+    ).toBeNull();
+  });
+
+  it("renders exactly the server coverage counts", async () => {
+    get.mockResolvedValue(quality);
+    setup();
+    const table = await screen.findByRole("table", {
+      name: "Investigations by collected evidence",
+    });
+    expect(
+      within(table).getByRole("row", { name: /Total investigations 5/ }),
+    ).toBeTruthy();
+    expect(
+      within(table).getByRole("row", { name: /With collected evidence 3/ }),
+    ).toBeTruthy();
+    expect(
+      within(table).getByRole("row", { name: /Without collected evidence 2/ }),
+    ).toBeTruthy();
+    expect(
+      within(table).getByRole("row", { name: /Collected evidence items 7/ }),
+    ).toBeTruthy();
+  });
+
+  it("shows a fixed admin-only note on coverage 403 while other counts still render", async () => {
+    get.mockResolvedValue(quality);
+    getCoverage.mockImplementationOnce(() =>
+      Promise.reject(httpError(403, "leaked detail")),
+    );
+    setup();
+    await screen.findByRole("table", { name: "Revisions by lifecycle state" });
+    const note = await screen.findByText(
+      /Research coverage counts are visible/,
+    );
+    expect(note.textContent).not.toContain("leaked");
+    expect(
+      screen.queryByRole("table", {
+        name: "Investigations by collected evidence",
+      }),
+    ).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows no coverage numbers when that response is malformed", async () => {
+    get.mockResolvedValue(quality);
+    getCoverage.mockImplementationOnce(() =>
+      Promise.reject(new MalformedQualityResponse("totalInvestigations")),
+    );
+    setup();
+    await screen.findByRole("table", { name: "Revisions by lifecycle state" });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("unexpected response");
+    expect(
+      screen.queryByRole("table", {
+        name: "Investigations by collected evidence",
+      }),
     ).toBeNull();
   });
 });
