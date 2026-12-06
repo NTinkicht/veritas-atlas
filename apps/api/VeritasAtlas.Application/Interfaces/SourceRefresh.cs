@@ -164,7 +164,8 @@ public sealed class SourceRefreshRunner
         _fetcher.FetchAsync(
             c.TenantId,
             new RawSourceFetchRequest(
-                c.SourceId, attemptKey, c.LastFinalUri ?? c.CanonicalKey,
+                // The registered locator, never the last final URI: a redirecting source must be re-resolved each refresh.
+                c.SourceId, attemptKey, c.CanonicalKey,
                 new FetchExpectation(c.PolicyVersion!, c.Jurisdiction!, c.SourceType!),
                 new SourceFetchLimits(TenantRawRetrievalLimits.MaxRawBytes, MaxTotalDuration)),
             actor, cancellationToken);

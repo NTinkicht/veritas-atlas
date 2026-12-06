@@ -258,7 +258,9 @@ public sealed class ScheduledRefreshTests
         var call = fetcher.Calls.Single();
         Assert.AreEqual(TenantA, call.Tenant);
         Assert.AreEqual(S1, call.Request.SourceEntryId);
-        Assert.AreEqual(dueSource.LastFinalUri, call.Request.RequestedUri);
+        Assert.IsNotNull(dueSource.LastFinalUri);
+        Assert.AreNotEqual(dueSource.CanonicalKey, dueSource.LastFinalUri, "control: the stored final URI differs from the registered locator");
+        Assert.AreEqual(dueSource.CanonicalKey, call.Request.RequestedUri, "refresh re-resolves redirects from the registered locator");
         Assert.AreEqual(new FetchExpectation("2026-10.1", "dz", "court_record"), call.Request.Expectation);
         Assert.AreEqual(TenantRawRetrievalLimits.MaxRawBytes, call.Request.Limits.MaxResponseBytes);
     }
