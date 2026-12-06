@@ -165,6 +165,6 @@ Source of truth is the test; this table is generated from it.
    submit. Denied calls answer 403 with the role-policy message on every route, including
    the six `actions/cases/{id:guid}/...` routes (fixed in #241; an invalid
    transition answers 400). The record is unchanged on denial.
-4. VER-P0-01 remains PLANNED: this slice adds the authorization matrix and
-   negative vectors only. Requirement traceability for the remaining
-   decisions is still open.
+4. Requirement traceability for VER-P0-01 is recorded in
+   `docs/verification/VER-P0-01.md` (#465); this document stays a characterization
+   of current behavior and grants nothing.
