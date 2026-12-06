@@ -266,6 +266,27 @@ public sealed class ScheduledRefreshTests
     }
 
     [TestMethod]
+    public async Task ANonUrlCanonicalKeyIsNeverHandedToTheFetcherByEitherPath()
+    {
+        var good = Cand(TenantA, S1, null);
+        foreach (var key in new[] { "gazette.example/register", "ftp://records.example.dz/x", "https://user:pw@records.example.dz/x", " https://records.example.dz/x", "urn:isbn:123" })
+        {
+            var bad = good with { SourceId = S2, CanonicalKey = key };
+            Assert.IsNull(bad.RefreshLocator, key);
+            var fetcher = new RecordingFetcher();
+            var runner = Runner(new FakeStore(good, bad), fetcher);
+            var summary = await runner.RunOnceAsync(new ScheduledRefreshOptions(Enabled: true), CancellationToken.None);
+            Assert.AreEqual(1, summary.Attempted, key);
+            Assert.AreEqual(S1, fetcher.Calls.Single().Request.SourceEntryId, key);
+
+            var now = await runner.RefreshNowAsync(TenantA, S2, "k", "admin", CancellationToken.None);
+            Assert.AreEqual(SourceRefreshOutcome.NoRefreshLocator, now.Outcome, key);
+            Assert.AreEqual(1, fetcher.Calls.Count, "refresh-now must not fetch a non-URL key either");
+        }
+        Assert.AreEqual(good.CanonicalKey, good.RefreshLocator);
+    }
+
+    [TestMethod]
     public async Task AFailingSourceIsCountedAndDoesNotStopTheBatch()
     {
         var fetcher = new RecordingFetcher(r => r.SourceEntryId == S1
@@ -509,6 +530,37 @@ public sealed class ScheduledRefreshTests
         Assert.IsNull(list[0].LastSuccessAtUtc);
         Assert.AreEqual(0, list[0].ConsecutiveFailures);
         Assert.AreEqual(1, (await store.ListWithPolicyAsync(1, default)).Count, "the limit is honoured");
+
+        // Rotation: failing never-retrieved sources must not monopolise a bounded scan window.
+        var failing = new List<Guid>();
+        await using (var db = new VeritasAtlasDbContext(options))
+        {
+            var sources = new EfTenantSourceRegistry(db, TimeProvider.System);
+            var policies = new EfTenantSourceFetchPolicyRegistry(db, TimeProvider.System);
+            var attempts = new EfTenantFetchAttemptLedger(db, TimeProvider.System);
+            for (var i = 0; i < 3; i++)
+            {
+                var f = await sources.CreateAsync(TenantB, $"https://records.example.org/failing{i}", tenantAuditSubject, default);
+                await policies.ProposeAsync(TenantB, f!.Id, new SourceFetchPolicy(
+                    "2026-10.1", "dz", "court_record", ["records.example.org"], ["https"], [443], 1), true, tenantAuditSubject, default);
+                await attempts.RecordAsync(TenantB, new FetchAttemptInput(
+                    f.Id, $"fx{i}", "https://records.example.org/x", Now.AddMinutes(-10 - i), FetchAttemptOutcome.Failed,
+                    FetchFailureClass.HttpStatus, 503, null), tenantAuditSubject, default);
+                failing.Add(f.Id);
+            }
+            var plain = await sources.CreateAsync(TenantB, "gazette.example/register", tenantAuditSubject, default);
+            await policies.ProposeAsync(TenantB, plain!.Id, new SourceFetchPolicy(
+                "2026-10.1", "dz", "court_record", ["gazette.example"], ["https"], [443], 1), true, tenantAuditSubject, default);
+        }
+        await using var read2 = new VeritasAtlasDbContext(options);
+        var window = await new EfRefreshCandidateStore(read2).ListWithPolicyAsync(5, default);
+        Assert.IsFalse(window.Any(c => c.CanonicalKey == "gazette.example/register"), "non-URL keys are excluded before the limit");
+        Assert.AreEqual(5, window.Count);
+        Assert.AreEqual("https://records.example.dz/never", window[0].CanonicalKey, "never-attempted source first");
+        Assert.IsFalse(window.Take(1).Any(c => failing.Contains(c.SourceId)));
+        var tight = await new EfRefreshCandidateStore(read2).ListWithPolicyAsync(2, default);
+        Assert.IsFalse(tight.Any(c => failing.Contains(c.SourceId)),
+            "recently failed never-retrieved sources rank behind sources that were never attempted or are older");
 
         Assert.IsNotNull(await store.GetAsync(TenantA, oldRow.SourceId, default));
         Assert.IsNull(await store.GetAsync(TenantB, oldRow.SourceId, default), "another tenant's source is a missing one");

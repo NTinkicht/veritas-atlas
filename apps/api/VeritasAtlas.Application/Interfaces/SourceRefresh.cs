@@ -29,7 +29,28 @@ public sealed record RefreshCandidate(
     Guid TenantId, Guid SourceId, string CanonicalKey, DateTime? LastRetrievedAtUtc, string? LastFinalUri,
     string? PolicyVersion, string? Jurisdiction, string? SourceType,
     DateTime? LastSuccessAtUtc = null, DateTime? LastFailureAtUtc = null, int ConsecutiveFailures = 0,
-    int? LastFailureHttpStatus = null, string? LastFailureClass = null);
+    int? LastFailureHttpStatus = null, string? LastFailureClass = null)
+{
+    /// <summary>The trusted URL a refresh may fetch, or null when the registered key is not one (fail closed).</summary>
+    public string? RefreshLocator => SourceRefreshLocator.FromCanonicalKey(CanonicalKey);
+}
+
+/// <summary>
+/// The canonical key is a free-form registry identity (it may be e.g. <c>gazette.example/register</c>).
+/// Only a key that is itself an absolute http(s) URL with a host and no embedded credentials is
+/// trusted as a refresh locator; anything else is never handed to the fetcher. No schema change.
+/// </summary>
+public static class SourceRefreshLocator
+{
+    public static string? FromCanonicalKey(string? canonicalKey)
+    {
+        if (string.IsNullOrWhiteSpace(canonicalKey) || canonicalKey != canonicalKey.Trim()
+            || canonicalKey.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))) return null;
+        if (!Uri.TryCreate(canonicalKey, UriKind.Absolute, out var uri)) return null;
+        if (uri.Scheme is not ("http" or "https") || string.IsNullOrEmpty(uri.Host) || !string.IsNullOrEmpty(uri.UserInfo)) return null;
+        return canonicalKey;
+    }
+}
 
 /// <summary>
 /// Process-local exact retry deadlines (publisher Retry-After honoured as returned by the fetcher).
@@ -53,15 +74,15 @@ public sealed class RefreshRetryDeadlines
 
 public interface IRefreshCandidateStore
 {
-    /// <summary>Sources of every tenant that have a current fetch policy, never-retrieved first then
-    /// oldest retrieval first, at most <paramref name="limit"/>. Raw bytes are never read.</summary>
+    /// <summary>Sources of every tenant that have a current fetch policy and an http(s) canonical key,
+    /// never-attempted first then least-recently-attempted (retrieval, success or failure) first, at most <paramref name="limit"/>. Raw bytes are never read.</summary>
     Task<IReadOnlyList<RefreshCandidate>> ListWithPolicyAsync(int limit, CancellationToken cancellationToken);
 
     /// <summary>One tenant's source, or null when unknown or another tenant's.</summary>
     Task<RefreshCandidate?> GetAsync(Guid tenantId, Guid sourceId, CancellationToken cancellationToken);
 }
 
-public enum SourceRefreshOutcome { Fetched, SourceNotFound, NoFetchPolicy }
+public enum SourceRefreshOutcome { Fetched, SourceNotFound, NoFetchPolicy, NoRefreshLocator }
 
 public sealed record SourceRefreshResult(SourceRefreshOutcome Outcome, RawSourceFetchResult? Fetch);
 
@@ -104,6 +125,7 @@ public sealed class SourceRefreshRunner
         var inputs = new List<RefreshDueInput>(candidates.Count);
         foreach (var c in candidates)
         {
+            if (c.RefreshLocator is null) continue; // not a refreshable locator: never scheduled, never fetched
             var resolved = await _policies.ResolveAsync(c.TenantId, c.SourceId, cancellationToken);
             // A successful attempt on unchanged bytes (Duplicate) stores no new raw retrieval but is a refresh.
             var last = Latest(c.LastRetrievedAtUtc, c.LastSuccessAtUtc);
@@ -116,7 +138,7 @@ public sealed class SourceRefreshRunner
         }
 
         var due = ScheduledRefreshSelector.SelectDue(inputs, now, options.DefaultMaxAgeSeconds, options.BatchSize);
-        var bySource = candidates.ToDictionary(c => (c.TenantId, c.SourceId));
+        var bySource = candidates.Where(c => c.RefreshLocator is not null).ToDictionary(c => (c.TenantId, c.SourceId));
         var bucket = new DateTimeOffset(now, TimeSpan.Zero).ToUnixTimeSeconds() / options.IntervalSeconds;
         int attempted = 0, failed = 0;
         foreach (var d in due)
@@ -142,6 +164,7 @@ public sealed class SourceRefreshRunner
         var candidate = await _store.GetAsync(tenantId, sourceId, cancellationToken);
         if (candidate is null) return new SourceRefreshResult(SourceRefreshOutcome.SourceNotFound, null);
         if (candidate.PolicyVersion is null) return new SourceRefreshResult(SourceRefreshOutcome.NoFetchPolicy, null);
+        if (candidate.RefreshLocator is null) return new SourceRefreshResult(SourceRefreshOutcome.NoRefreshLocator, null);
         return new SourceRefreshResult(
             SourceRefreshOutcome.Fetched, await FetchAsync(candidate, attemptKey, actorSubject, cancellationToken));
     }
@@ -165,7 +188,7 @@ public sealed class SourceRefreshRunner
             c.TenantId,
             new RawSourceFetchRequest(
                 // The registered locator, never the last final URI: a redirecting source must be re-resolved each refresh.
-                c.SourceId, attemptKey, c.CanonicalKey,
+                c.SourceId, attemptKey, c.RefreshLocator!,
                 new FetchExpectation(c.PolicyVersion!, c.Jurisdiction!, c.SourceType!),
                 new SourceFetchLimits(TenantRawRetrievalLimits.MaxRawBytes, MaxTotalDuration)),
             actor, cancellationToken);

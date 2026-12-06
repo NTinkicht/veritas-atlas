@@ -48,6 +48,10 @@ public sealed class TenantSourceRefreshController : ControllerBase
             return Error(StatusCodes.Status409Conflict, "fetch_policy_required",
                 "The source has no fetch policy; register one before refreshing.");
 
+        if (result.Outcome == SourceRefreshOutcome.NoRefreshLocator)
+            return Error(StatusCodes.Status409Conflict, "refresh_locator_required",
+                "The source's canonical key is not an http(s) URL, so it cannot be refreshed.");
+
         var fetch = result.Fetch!;
         return fetch.Status switch
         {

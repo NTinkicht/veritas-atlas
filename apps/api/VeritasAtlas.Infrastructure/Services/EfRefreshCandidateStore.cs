@@ -65,9 +65,12 @@ public sealed class EfRefreshCandidateStore : IRefreshCandidateStore
 
     public async Task<IReadOnlyList<RefreshCandidate>> ListWithPolicyAsync(int limit, CancellationToken cancellationToken) =>
         (await Candidates()
-            .Where(c => c.PolicyVersion != null)
-            .OrderBy(c => c.LastRetrievedAtUtc == null ? 0 : 1)
-            .ThenBy(c => c.LastSuccessAtUtc > c.LastRetrievedAtUtc ? c.LastSuccessAtUtc : c.LastRetrievedAtUtc)
+            .Where(c => c.PolicyVersion != null
+                && (c.CanonicalKey.StartsWith("https://") || c.CanonicalKey.StartsWith("http://")))
+            // Never-attempted first, then least-recently-attempted: a failing never-retrieved source moves
+            // behind the others after each attempt, so it cannot monopolise the bounded scan window.
+            .OrderBy(c => c.LastRetrievedAtUtc == null && c.LastSuccessAtUtc == null && c.LastFailureAtUtc == null ? 0 : 1)
+            .ThenBy(c => EF.Functions.Greatest(c.LastRetrievedAtUtc, c.LastSuccessAtUtc, c.LastFailureAtUtc))
             .ThenBy(c => c.TenantId)
             .ThenBy(c => c.SourceId)
             .Take(Math.Clamp(limit, 1, ScheduledRefreshOptions.MaxCandidatesScanned))
