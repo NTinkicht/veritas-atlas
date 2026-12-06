@@ -144,6 +144,23 @@ public sealed class TenantQualityUnsupportedClaimsTests
         }
     }
 
+    [TestMethod]
+    public async Task OlderClaimsAreFoundBeyondManyNewerClaimlessVerifications()
+    {
+        if (Database() is not { } cs) return;
+        await TenantInvestigationEvidenceItemTests.ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+        await SeedAsync(db, TenantA, "old", 2, At, At.AddHours(1));
+        for (var i = 0; i < 5; i++)
+            await SeedAsync(db, TenantA, "bare" + i, 0, At.AddHours(3), At.AddHours(4).AddMinutes(i), claimless: true);
+
+        // Page size 2 forces the scan across several pages of newer rows that yield no claims.
+        var summary = await new EfUnsupportedClaimRateService(db, new ClaimExtractionV1(), Validator(db), 500, 2)
+            .GetAsync(TenantA, Now, CancellationToken.None);
+        Assert.AreEqual(2, summary.Evaluated, "claims behind newer claimless evidence must still be evaluated");
+        Assert.AreEqual(2, summary.Unsupported);
+    }
+
     private static EfUnsupportedClaimRateService Service(VeritasAtlasDbContext db, int window) =>
         new(db, new ClaimExtractionV1(), Validator(db), window);
 
@@ -155,9 +172,11 @@ public sealed class TenantQualityUnsupportedClaimsTests
             .Where(v => v.TenantId == tenant && v.CreatedAtUtc == verifiedAt).Select(v => v.ParentEvidenceRef).SingleAsync();
 
     private static async Task SeedAsync(
-        VeritasAtlasDbContext db, Guid tenant, string key, int claims, DateTime retrievedAt, DateTime verifiedAt)
+        VeritasAtlasDbContext db, Guid tenant, string key, int claims, DateTime retrievedAt, DateTime verifiedAt, bool claimless = false)
     {
-        var sentences = string.Concat(Enumerable.Range(1, claims).Select(i => $"<P1 id=\"s{i}\">The operator shall act {key} {i}.</P1>"));
+        var sentences = claimless
+            ? $"<P1 id=\"s1\">Section {key}.</P1>"
+            : string.Concat(Enumerable.Range(1, claims).Select(i => $"<P1 id=\"s{i}\">The operator shall act {key} {i}.</P1>"));
         var doc = $"<Legislation SchemaVersion=\"1\">{sentences}</Legislation>";
         var source = await new EfTenantSourceRegistry(db, TimeProvider.System)
             .CreateAsync(tenant, "https://example.test/" + key, "synthetic-seeder", CancellationToken.None);
