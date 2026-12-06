@@ -15,11 +15,14 @@ namespace VeritasAtlas.Api.Controllers;
 public sealed class TenantQualityController : ControllerBase
 {
     private readonly ITenantQualitySummaryStore _store;
+    private readonly IUnsupportedClaimRateService _unsupportedClaims;
     private readonly TimeProvider _timeProvider;
 
-    public TenantQualityController(ITenantQualitySummaryStore store, TimeProvider timeProvider)
+    public TenantQualityController(
+        ITenantQualitySummaryStore store, IUnsupportedClaimRateService unsupportedClaims, TimeProvider timeProvider)
     {
         _store = store;
+        _unsupportedClaims = unsupportedClaims;
         _timeProvider = timeProvider;
     }
 
@@ -110,5 +113,33 @@ public sealed class TenantQualityController : ControllerBase
 
         var summary = await _store.GetCoverageAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
         return Ok(summary);
+    }
+
+    /// <summary>
+    /// VER-P1-06 slice 9: unsupported-claim rate over the tenant's 500 most recent claims, evaluated on demand with
+    /// the claim-to-evidence validator. Admin-only like the sibling quality counts: the tenant comes only from the
+    /// signed token and a refusal never reaches the service.
+    /// </summary>
+    [HttpGet("unsupported-claims")]
+    public async Task<IActionResult> GetUnsupportedClaims(CancellationToken cancellationToken)
+    {
+        if (TenantClaim.GetTenantId(User) is not { } tenantId)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "tenant_required", "The access token carries no valid organization tenant."));
+        }
+
+        if (!TenantAdminRole.IsSatisfiedBy(User))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new TenantSourceError(
+                "admin_required", "Only a tenant admin may read the unsupported-claim rate."));
+        }
+
+        var summary = await _unsupportedClaims.GetAsync(tenantId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+        return Ok(new
+        {
+            summary.AsOfUtc,
+            UnsupportedClaims = new { summary.Unsupported, summary.Evaluated, summary.Window },
+        });
     }
 }
