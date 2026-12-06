@@ -146,6 +146,45 @@ public sealed class EvidenceSearchTests
         Assert.AreEqual(FreshnessState.Unknown, noPolicy.Hits.Single().Freshness, "no policy fails closed to Unknown");
     }
 
+    /// <summary>
+    /// VER-P0-08 (#484): through the production search service, a candidate exactly at the policy
+    /// max age (3600 s) is still CURRENT, and the same candidate one second later leaves the CURRENT
+    /// filter; a next-page cursor issued before the boundary never leaks a now-stale hit.
+    /// </summary>
+    [TestMethod]
+    public async Task MaxAgeIsInclusiveAndOneSecondLaterTheCandidateLeavesCurrentResultsAndLaterPages()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        foreach (var (key, word) in new[] { ("r1", "alpha"), ("r2", "beta"), ("r3", "gamma") })
+            await SeedAsync(db, TenantA, key, word, verify: true);
+        var time = new MutableTime(At.AddSeconds(3600));
+        var service = Search(db, time, Policy);
+
+        var atMax = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 2), CancellationToken.None);
+        Assert.AreEqual(EvidenceSearchOutcome.Ok, atMax.Outcome);
+        Assert.AreEqual(2, atMax.Hits.Count, "age equal to max age is still CURRENT");
+        Assert.IsTrue(atMax.Hits.All(h => h.Freshness == FreshnessState.Current && h.FreshnessEligible));
+        Assert.IsNotNull(atMax.NextCursor);
+
+        time.Now = At.AddSeconds(3601);
+        var nextPage = await service.SearchAsync(
+            TenantA, Req(freshness: FreshnessState.Current, size: 2, cursor: atMax.NextCursor), CancellationToken.None);
+        Assert.AreEqual(0, nextPage.Hits.Count, "a cursor from before the boundary must not serve a now-stale hit");
+        Assert.IsNull(nextPage.NextCursor);
+
+        var current = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current), CancellationToken.None);
+        Assert.AreEqual(0, current.Hits.Count, "max age plus one second exits the CURRENT filter");
+        var stale = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Stale), CancellationToken.None);
+        Assert.AreEqual(3, stale.Hits.Count);
+        Assert.IsTrue(stale.Hits.All(h => !h.FreshnessEligible), "stale evidence is never eligible");
+        Assert.AreEqual(1, stale.Hits.Select(h => h.FreshnessEvaluatedAt).Distinct().Count());
+        Assert.AreNotEqual(atMax.Hits[0].FreshnessEvaluatedAt, stale.Hits[0].FreshnessEvaluatedAt,
+            "each request records its own server evaluation instant, never the earlier one");
+        StringAssert.StartsWith(stale.Hits[0].FreshnessEvaluatedAt, "2026-11-02T10:00:01");
+    }
+
     [TestMethod]
     public async Task FiltersNarrowResultsByJurisdictionTypeSourceAndDate()
     {
