@@ -177,4 +177,74 @@ public sealed class EvidenceProvenanceVectorTests
             }
         }
     }
+
+    private static EvidenceEnvelope Valid() => new(
+        "1.0", null, "https://example.com/r", "rec-1", new string('a', 64), "p", "1.0.0",
+        "2026-01-01T00:00:00Z", "attest-1", "UK", "legislation", "proof-1");
+
+    private static readonly EvidenceTrust AllTrusted = new(true, true, true);
+
+    // VER-P0-05 (#475): every identity member must change the exact reference, so a
+    // redirect to another final URI, another source-native id, another digest or another
+    // parser name each yield a different ev1: value (the fixture pairs only cover digest and
+    // parser version).
+    [TestMethod]
+    public void EveryIdentityMemberChangesTheReference()
+    {
+        var baseline = EvidenceProvenance.VerifyEnvelope(Valid(), AllTrusted);
+        Assert.IsTrue(baseline.Accepted, baseline.Reason);
+        var variants = new Dictionary<string, EvidenceEnvelope>
+        {
+            ["final redirect uri"] = Valid() with { SourceUri = "https://example.com/redirected" },
+            ["source-native id"] = Valid() with { RecordId = "rec-2" },
+            ["content sha256"] = Valid() with { ContentSha256 = new string('b', 64) },
+            ["parser name"] = Valid() with { ParserName = "q" },
+            ["parser version"] = Valid() with { ParserVersion = "1.0.1" },
+        };
+        foreach (var (name, envelope) in variants)
+        {
+            var result = EvidenceProvenance.VerifyEnvelope(envelope, AllTrusted);
+            Assert.IsTrue(result.Accepted, $"{name}: {result.Reason}");
+            Assert.AreNotEqual(baseline.EvidenceRef, result.EvidenceRef, name);
+        }
+        // Positive control: an equivalent spelling of the same URI keeps the reference.
+        var equivalent = EvidenceProvenance.VerifyEnvelope(
+            Valid() with { SourceUri = "HTTPS://EXAMPLE.com:443/r" }, AllTrusted);
+        Assert.AreEqual(baseline.EvidenceRef, equivalent.EvidenceRef);
+    }
+
+    // Classification proof inputs are required, and each refusal is for the named reason
+    // (the unmodified envelope is accepted above).
+    [TestMethod]
+    [DataRow("jurisdiction", "missing_jurisdiction")]
+    [DataRow("source_type", "missing_source_type")]
+    [DataRow("classification_proof", "missing_classification_proof")]
+    [DataRow("record_id", "missing_record_id")]
+    [DataRow("parser_name", "missing_parser_name")]
+    public void MissingClassificationOrIdentityInputIsRefusedForItsReason(string member, string reason)
+    {
+        var envelope = member switch
+        {
+            "jurisdiction" => Valid() with { Jurisdiction = null },
+            "source_type" => Valid() with { SourceType = "" },
+            "classification_proof" => Valid() with { ClassificationProof = null },
+            "record_id" => Valid() with { RecordId = null },
+            _ => Valid() with { ParserName = "" },
+        };
+        var result = EvidenceProvenance.VerifyEnvelope(envelope, AllTrusted);
+        Assert.IsFalse(result.Accepted);
+        Assert.AreEqual(reason, result.Reason);
+        Assert.IsNull(result.EvidenceRef);
+    }
+
+    // The derivation is pure: it reaches no network (the Domain project references no
+    // other project and no HttpClient), so no live retrieval is claimed for ev1:.
+    [TestMethod]
+    public void TheDomainProvenanceAssemblyReferencesNoHttpStack()
+    {
+        var referenced = typeof(EvidenceProvenance).Assembly.GetReferencedAssemblies()
+            .Select(a => a.Name).ToList();
+        Assert.IsFalse(referenced.Contains("System.Net.Http"), "Domain must not reference System.Net.Http");
+        Assert.IsFalse(referenced.Any(n => n!.StartsWith("VeritasAtlas.", StringComparison.Ordinal)));
+    }
 }
