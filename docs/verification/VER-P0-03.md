@@ -1,0 +1,27 @@
+# Verification record: VER-P0-03
+
+**Row:** PRODUCT.md section 3, VER-P0-03 (baseline PostgreSQL durable persistence before ingestion or research: tenant-partitioned source registry, immutable raw retrieval bytes, digest and attestation, fetch-attempt/dedup/idempotency ledger, parser history with a nullable unverified evidence-reference slot, investigation minimum schema, append-only audit and migrations).
+**Verdict:** VERIFIED
+**Evidence commit:** `447dc81` (main after #471) plus the migration-chain tests added by #472; commit range of the row's work: `84a2246` (VER-P0-03 slice 1) through `d7935e2` (slice 12b).
+**CI:** Veritas Atlas CI check run 146087318029 (Backend build, tests and dependency audit) on `447dc81`, success. CI has no PostgreSQL service, so the real-PostgreSQL tests below are inconclusive there; the PR body records the local run with `VERITAS_TEST_POSTGRES` set and 0 skipped.
+**Authority:** per PRODUCT.md section 6 decision 2 this record is authoritative only once merged after independent non-author review. Authored by Claude; a non-author reviewer must gate it.
+
+## Traceability: test column -> test evidence
+
+| Test column item | Contract / code | Test evidence |
+|---|---|---|
+| Fresh real PostgreSQL migrate/replay | `apps/api/VeritasAtlas.Infrastructure/Persistence/VeritasAtlasDbContext.cs` (EF migration chain); `docs/EVIDENCE_PROVENANCE_CONTRACT.md` | `tests/VeritasAtlas.Api.Tests/MigrationChainTests.cs` (fresh migrate applies every assembly migration in order, replay is a no-op, no model snapshot drift, every mapped table exists, dropped history row detected); `tests/VeritasAtlas.Api.Tests/TenantRetrievalAttestationSchemaTests.cs` (fresh migration) |
+| Unique raw record/digest/attestation and provenance constraints | `docs/EVIDENCE_PROVENANCE_CONTRACT.md` | `tests/VeritasAtlas.Api.Tests/TenantRawRetrievalLedgerTests.cs` (schema refuses forged digests and references), `tests/VeritasAtlas.Api.Tests/TenantRetrievalAttestationSchemaTests.cs` (key unique per tenant only, vocabularies and shapes), `tests/VeritasAtlas.Api.Tests/RawRetrievalDedupTests.cs` |
+| Tenant IDOR denial | `docs/architecture/AUTHORIZATION_MATRIX.md` | `tests/VeritasAtlas.Api.Tests/TenantSourceRegistryTests.cs` (cross-tenant ids indistinguishable from unknown over real PostgreSQL), `tests/VeritasAtlas.Api.Tests/TenantFetchAttemptLedgerTests.cs` and `tests/VeritasAtlas.Api.Tests/TenantParseRunLedgerTests.cs` (cross-tenant and cross-source links not found), `tests/VeritasAtlas.Api.Tests/TenantRetrievalAttestationLedgerTests.cs` |
+| Atomic raw-byte plus metadata writes, partial failure rollback | `docs/EVIDENCE_PROVENANCE_CONTRACT.md` | `tests/VeritasAtlas.Api.Tests/TenantRawRetrievalLedgerTests.cs` (failed audit write rolls back the raw record), `tests/VeritasAtlas.Api.Tests/TenantFetchAttemptLedgerTests.cs`, `tests/VeritasAtlas.Api.Tests/TenantParseRunLedgerTests.cs`, `tests/VeritasAtlas.Api.Tests/TenantRetrievalAttestationLedgerTests.cs`, `tests/VeritasAtlas.Api.Tests/TenantSourceRegistryTests.cs` (failed audit rolls back registration) |
+| Duplicate fetch / race, idempotency | `docs/EVIDENCE_PROVENANCE_CONTRACT.md` | concurrent same-key tests yield one row (and one audit event) in `tests/VeritasAtlas.Api.Tests/TenantRawRetrievalLedgerTests.cs`, `tests/VeritasAtlas.Api.Tests/TenantFetchAttemptLedgerTests.cs`, `tests/VeritasAtlas.Api.Tests/TenantParseRunLedgerTests.cs`, `tests/VeritasAtlas.Api.Tests/TenantAuditEventStoreTests.cs`, `tests/VeritasAtlas.Api.Tests/TenantInvestigationStoreTests.cs`; checkpoint races in `tests/VeritasAtlas.Api.Tests/TenantRetrievalCheckpointStoreTests.cs` |
+| Immutable raw history and persisted audit | `docs/EVIDENCE_PROVENANCE_CONTRACT.md` | schema refuses any mutation in the ledger tests above; `tests/VeritasAtlas.Api.Tests/TenantAuditEventStoreTests.cs` (append-only, tenant-scoped list); `tests/VeritasAtlas.Api.Tests/BackupRestoreDrillTests.cs` (restored copy keeps rows, history and immutability) |
+| Parser/version/ref columns permit unverified intermediate state | `docs/EVIDENCE_PROVENANCE_CONTRACT.md` | `tests/VeritasAtlas.Api.Tests/TenantParseRunLedgerTests.cs` (run history of two parser versions, schema refuses evidence references on non-verified shapes), `tests/VeritasAtlas.Api.Tests/EvidenceParseServiceTests.cs` |
+| No pre-parser `ev1:` verified reference or answer eligibility | `docs/EVIDENCE_PROVENANCE_CONTRACT.md`; `docs/architecture/CITATION_INTEGRITY_MATRIX.md` | `tests/VeritasAtlas.Api.Tests/TenantRetrievalAttestationSchemaTests.cs` (fresh raw retrievals carry no evidence reference), `tests/VeritasAtlas.Api.Tests/TenantRawRetrievalLedgerTests.cs` (forged `ev1:` insert refused), `tests/VeritasAtlas.Api.Tests/RawRetrievalEligibilityTests.cs` (only the fully verified state is eligible, caller-supplied reference refused) |
+
+## Residual gaps
+
+1. The real-PostgreSQL tests run only where `VERITAS_TEST_POSTGRES` is set; the CI workflow has no PostgreSQL service, so CI proves build and the PostgreSQL-free tests while local and staging runs prove the ledgers. Adding a PostgreSQL service to CI is a workflow change outside this lane's authority.
+2. Applied migrations are not checksum-pinned: `MigrationChainTests.cs` detects snapshot drift and skipped migrations but not an edit to the body of an already-applied migration (VER-P0-18 owns migration immutability hardening).
+3. Retention, deletion and production-safe backup policy are VER-P0-18, not claimed here.
+4. This record verifies VER-P0-03 only; no other row is claimed.
