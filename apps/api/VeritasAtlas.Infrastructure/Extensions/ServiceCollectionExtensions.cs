@@ -67,6 +67,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<ITenantFetchAttemptLedger>(),
             sp.GetRequiredService<ITenantRawRetrievalLedger>(),
             sp.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.AddScoped<IRefreshCandidateStore, EfRefreshCandidateStore>();
         services.AddScoped<ITenantParseRunLedger, EfTenantParseRunLedger>();
         services.AddScoped<IEvidenceParseService>(sp => new EfEvidenceParseService(
             sp.GetRequiredService<VeritasAtlasDbContext>(),
