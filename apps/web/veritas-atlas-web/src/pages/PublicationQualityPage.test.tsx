@@ -38,6 +38,8 @@ const quality: PublicationQuality = {
   publishedSuperseded: 1,
   publishedExpired: 1,
   publishedDisclosingContradiction: 2,
+  submittedUnassigned: 1,
+  openDisputes: 3,
 };
 
 const httpError = (status: number, message = "server text") =>
@@ -114,6 +116,15 @@ describe("PublicationQualityPage", () => {
     ).toBeTruthy();
     expect(
       within(attention).getByRole("row", { name: /Evidence not current 2/ }),
+    ).toBeTruthy();
+    const queue = screen.getByRole("table", { name: "Review queue" });
+    expect(
+      within(queue).getByRole("row", {
+        name: /Submitted, no reviewer assigned 1/,
+      }),
+    ).toBeTruthy();
+    expect(
+      within(queue).getByRole("row", { name: /Open disputes 3/ }),
     ).toBeTruthy();
     const disclosing = screen.getByRole("table", {
       name: "Published revisions disclosing a contradiction",
