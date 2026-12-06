@@ -404,3 +404,110 @@ export function classifyParseFailure(
       : "You appear to be offline. Reconnect and try again.",
   };
 }
+
+// VER-P1-06 slice 9: read-only client for GET /api/v1/tenant-quality/coverage (admin only, counts only).
+
+export const TENANT_COVERAGE_QUALITY_PATH = "/api/v1/tenant-quality/coverage";
+
+export type ResearchCoverage = {
+  asOfUtc: string;
+  totalInvestigations: number;
+  investigationsWithEvidence: number;
+  investigationsWithoutEvidence: number;
+  evidenceItems: number;
+};
+
+const COVERAGE_KEYS = [
+  "asOfUtc",
+  "totalInvestigations",
+  "investigationsWithEvidence",
+  "investigationsWithoutEvidence",
+  "evidenceItems",
+];
+
+export function parseResearchCoverage(raw: unknown): ResearchCoverage {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new MalformedQualityResponse("object");
+  const r = raw as Record<string, unknown>;
+  const keys = Object.keys(r);
+  if (
+    keys.length !== COVERAGE_KEYS.length ||
+    !COVERAGE_KEYS.every((k) => keys.includes(k))
+  ) {
+    throw new MalformedQualityResponse("fields");
+  }
+  const asOfUtc = r.asOfUtc;
+  if (typeof asOfUtc !== "string" || Number.isNaN(Date.parse(asOfUtc)))
+    throw new MalformedQualityResponse("asOfUtc");
+  const totalInvestigations = count(r, "totalInvestigations");
+  const investigationsWithEvidence = count(r, "investigationsWithEvidence");
+  const investigationsWithoutEvidence = count(
+    r,
+    "investigationsWithoutEvidence",
+  );
+  const evidenceItems = count(r, "evidenceItems");
+  if (
+    investigationsWithEvidence + investigationsWithoutEvidence !==
+    totalInvestigations
+  )
+    throw new MalformedQualityResponse("totalInvestigations");
+  // Each investigation with evidence holds at least one collected item.
+  if (evidenceItems < investigationsWithEvidence)
+    throw new MalformedQualityResponse("evidenceItems");
+  return {
+    asOfUtc,
+    totalInvestigations,
+    investigationsWithEvidence,
+    investigationsWithoutEvidence,
+    evidenceItems,
+  };
+}
+
+export async function getResearchCoverage(): Promise<ResearchCoverage> {
+  return parseResearchCoverage(
+    await apiGet<unknown>(TENANT_COVERAGE_QUALITY_PATH),
+  );
+}
+
+export type CoverageFailure = {
+  kind: "admin_only" | "unauthenticated" | "offline" | "server" | "malformed";
+  message: string;
+};
+
+// Fixed messages only: server text is never echoed. A 403 is the expected answer for a non-admin role.
+export function classifyCoverageFailure(
+  error: unknown,
+  online: boolean = true,
+): CoverageFailure {
+  if (error instanceof MalformedQualityResponse)
+    return { kind: "malformed", message: error.message };
+  const status =
+    typeof error === "object" && error !== null
+      ? (error as { status?: unknown }).status
+      : undefined;
+  if (status === 403) {
+    return {
+      kind: "admin_only",
+      message:
+        "Research coverage counts are visible to organization admins only.",
+    };
+  }
+  if (status === 401) {
+    return {
+      kind: "unauthenticated",
+      message: "Your session has ended or is not valid. Sign in again.",
+    };
+  }
+  if (typeof status === "number") {
+    return {
+      kind: "server",
+      message: `The research coverage counts failed to load (HTTP ${status}). Nothing is shown rather than a guess.`,
+    };
+  }
+  return {
+    kind: "offline",
+    message: online
+      ? "The research coverage counts could not be reached. Check your connection and try again."
+      : "You appear to be offline. Reconnect and try again.",
+  };
+}

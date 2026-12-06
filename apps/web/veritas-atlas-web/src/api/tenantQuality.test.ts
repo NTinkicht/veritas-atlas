@@ -7,6 +7,8 @@ import {
   parsePublicationQuality,
   parseRetrievalReliability,
   parseParseReliability,
+  parseResearchCoverage,
+  classifyCoverageFailure,
   classifyParseFailure,
 } from "./tenantQuality";
 
@@ -255,6 +257,58 @@ describe("parse reliability parsing", () => {
     expect(classifyParseFailure({ status: 401 }).kind).toBe("unauthenticated");
     expect(classifyParseFailure({ status: 500 }).kind).toBe("server");
     expect(classifyParseFailure(new Error("x"), false).message).toContain(
+      "offline",
+    );
+  });
+});
+
+const coverage = {
+  asOfUtc: "2027-01-31T00:00:00Z",
+  totalInvestigations: 5,
+  investigationsWithEvidence: 3,
+  investigationsWithoutEvidence: 2,
+  evidenceItems: 7,
+};
+
+describe("research coverage parsing", () => {
+  it("accepts a consistent response", () => {
+    const r = parseResearchCoverage(coverage);
+    expect(r.totalInvestigations).toBe(5);
+    expect(r.evidenceItems).toBe(7);
+  });
+
+  it.each([
+    ["total != with + without", { ...coverage, totalInvestigations: 6 }],
+    [
+      "items below investigations with evidence",
+      { ...coverage, evidenceItems: 2 },
+    ],
+    [
+      "negative count",
+      {
+        ...coverage,
+        investigationsWithoutEvidence: -1,
+        totalInvestigations: 2,
+      },
+    ],
+    ["fractional count", { ...coverage, evidenceItems: 7.5 }],
+    ["extra field", { ...coverage, title: "leak" }],
+    ["missing field", { ...coverage, evidenceItems: undefined }],
+    ["bad date", { ...coverage, asOfUtc: "nope" }],
+    ["array", []],
+  ])("rejects %s", (_name, body) => {
+    expect(() => parseResearchCoverage(body)).toThrow(MalformedQualityResponse);
+  });
+
+  it("maps failures to fixed messages", () => {
+    const forbidden = classifyCoverageFailure({ status: 403, message: "leak" });
+    expect(forbidden.kind).toBe("admin_only");
+    expect(forbidden.message).not.toContain("leak");
+    expect(classifyCoverageFailure({ status: 401 }).kind).toBe(
+      "unauthenticated",
+    );
+    expect(classifyCoverageFailure({ status: 500 }).kind).toBe("server");
+    expect(classifyCoverageFailure(new Error("x"), false).message).toContain(
       "offline",
     );
   });

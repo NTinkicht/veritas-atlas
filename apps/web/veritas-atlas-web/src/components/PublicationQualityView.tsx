@@ -1,5 +1,7 @@
 import {
   FAILURE_CLASSES,
+  type CoverageFailure,
+  type ResearchCoverage,
   LIFECYCLE_STATES,
   PARSE_FAILURE_CLASSES,
   type ParseFailure,
@@ -273,6 +275,74 @@ export function ParseReliabilityResult({
         A parsed run is not verified evidence: no evidence reference is shown or
         implied here.
       </p>
+    </section>
+  );
+}
+
+export type CoverageState =
+  | { kind: "loading" }
+  | { kind: "error"; failure: CoverageFailure }
+  | { kind: "loaded"; coverage: ResearchCoverage };
+
+export function ResearchCoverageResult({
+  state,
+  signInHref,
+}: {
+  state: CoverageState;
+  signInHref: string;
+}) {
+  if (state.kind === "loading") {
+    return (
+      <p className="notice-card" role="status">
+        Loading research coverage...
+      </p>
+    );
+  }
+  if (state.kind === "error") {
+    const admin = state.failure.kind === "admin_only";
+    return (
+      <p
+        className={admin ? "notice-card" : "notice-card notice-danger"}
+        role={admin ? "note" : "alert"}
+      >
+        {state.failure.message}
+        {state.failure.kind === "unauthenticated" ? (
+          <>
+            {" "}
+            <a href={signInHref}>Sign in</a>
+          </>
+        ) : null}
+      </p>
+    );
+  }
+  const c = state.coverage;
+  return (
+    <section className="panel" aria-label="Research coverage counts">
+      <h2>Research coverage</h2>
+      <p>
+        As of <time dateTime={c.asOfUtc}>{c.asOfUtc}</time>.
+      </p>
+      <table>
+        <caption>Investigations by collected evidence</caption>
+        <tbody>
+          <tr>
+            <th scope="row">Total investigations</th>
+            <td>{c.totalInvestigations}</td>
+          </tr>
+          <tr>
+            <th scope="row">With collected evidence</th>
+            <td>{c.investigationsWithEvidence}</td>
+          </tr>
+          <tr>
+            <th scope="row">Without collected evidence</th>
+            <td>{c.investigationsWithoutEvidence}</td>
+          </tr>
+          <tr>
+            <th scope="row">Collected evidence items</th>
+            <td>{c.evidenceItems}</td>
+          </tr>
+        </tbody>
+      </table>
     </section>
   );
 }

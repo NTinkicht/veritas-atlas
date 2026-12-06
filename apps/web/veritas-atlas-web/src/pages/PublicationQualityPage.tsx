@@ -1,16 +1,20 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
+  classifyCoverageFailure,
   classifyParseFailure,
   classifyQualityFailure,
   classifyRetrievalFailure,
   getParseReliability,
+  getResearchCoverage,
   getPublicationQuality,
   getRetrievalReliability,
 } from "../api/tenantQuality";
 import { AppSurface } from "../components/AppSurface";
 import {
   ParseReliabilityResult,
+  ResearchCoverageResult,
+  type CoverageState,
   PublicationQualityResult,
   RetrievalReliabilityResult,
   type ParseState,
@@ -25,6 +29,7 @@ export function PublicationQualityPage() {
     kind: "loading",
   });
   const [parsing, setParsing] = useState<ParseState>({ kind: "loading" });
+  const [coverage, setCoverage] = useState<CoverageState>({ kind: "loading" });
   const signInHref = `/login?returnTo=${encodeURIComponent(`${location.pathname}${location.search}`)}`;
 
   useEffect(() => {
@@ -56,6 +61,15 @@ export function PublicationQualityPage() {
           failure: classifyParseFailure(error, navigator.onLine),
         }),
     );
+    getResearchCoverage().then(
+      (value) => live && setCoverage({ kind: "loaded", coverage: value }),
+      (error) =>
+        live &&
+        setCoverage({
+          kind: "error",
+          failure: classifyCoverageFailure(error, navigator.onLine),
+        }),
+    );
     return () => {
       live = false;
     };
@@ -69,6 +83,7 @@ export function PublicationQualityPage() {
       <PublicationQualityResult state={state} signInHref={signInHref} />
       <RetrievalReliabilityResult state={retrieval} signInHref={signInHref} />
       <ParseReliabilityResult state={parsing} signInHref={signInHref} />
+      <ResearchCoverageResult state={coverage} signInHref={signInHref} />
     </AppSurface>
   );
 }
