@@ -96,6 +96,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ITenantPublicationDisputeStore, EfTenantPublicationDisputeStore>();
         services.AddScoped<ITenantPublicationDecisionStore, EfTenantPublicationDecisionStore>();
         services.AddScoped<ITenantQualitySummaryStore, EfTenantQualitySummaryStore>();
+        services.AddScoped<IUnsupportedClaimRateService, EfUnsupportedClaimRateService>();
         services.AddScoped<ITenantSourceRevisionChangeStore, EfTenantSourceRevisionChangeStore>();
         services.AddScoped<ITenantSavedSearchStore, EfTenantSavedSearchStore>();
         services.AddScoped<ITenantInvestigationShareStore, EfTenantInvestigationShareStore>();
