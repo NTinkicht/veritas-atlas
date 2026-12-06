@@ -391,6 +391,102 @@ public sealed class TenantInvestigationEvidenceItemTests
         Assert.AreEqual(auditsBefore, await db.TenantAuditEvents.AsNoTracking().CountAsync(), "comparison is read-only");
     }
 
+    /// <summary>
+    /// VER-P0-10 (#488): a full workspace session (collect, annotate, bookmark, compare, share, revoke,
+    /// close, reopen) never mutates the original source records. Every source-side table is snapshotted
+    /// row by row before and after; the workspace tables are the positive control that writes happened.
+    /// </summary>
+    [TestMethod]
+    public async Task WorkspaceSessionNeverMutatesOriginalSourceRecordsOverRealPostgres()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        using var factory = new ApiFactory(cs);
+        using var client = factory.CreateClient();
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var verification1 = await SeedVerifiedAsync(db, TenantA, "s1");
+        var verification2 = await SeedVerifiedAsync(db, TenantA, "s2");
+        await SeedVerifiedAsync(db, TenantB, "s3");
+        var owner = Sign("synthetic-analyst-a", ["analyst"], [TenantA.ToString("D")]);
+        var grantee = Sign("synthetic-other-analyst", ["analyst"], [TenantA.ToString("D")]);
+        var before = await SourceSnapshotAsync(cs);
+        Assert.IsTrue(before["raw_retrievals"].Count == 3 && before["verifications"].Count == 3, "seed produced source rows");
+        // The snapshot carries the full row (raw bytes and digest), not an empty projection.
+        StringAssert.Contains(before["raw_retrievals"][0], "\"RawBytes\":\"");
+        StringAssert.Contains(before["raw_retrievals"][0], "\"ContentSha256\":\"");
+
+        var inv = await CreateInvestigationAsync(client, owner);
+        var root = $"/api/v1/tenant-investigations/{inv}";
+        async Task<Guid> Collect(Guid verification, string note)
+        {
+            using var r = await Send(client, HttpMethod.Post, ItemsPath(inv), owner, new { evidenceVerificationId = verification, note });
+            Assert.AreEqual(HttpStatusCode.Created, r.StatusCode);
+            return (await r.Content.ReadFromJsonAsync<Item>())!.Id;
+        }
+
+        var item1 = await Collect(verification1, "analyst note that must not touch the source");
+        var item2 = await Collect(verification2, "second");
+        using (var share = await Send(client, HttpMethod.Put, $"{root}/shares/synthetic-other-analyst", owner))
+            Assert.AreEqual(HttpStatusCode.Created, share.StatusCode);
+        using (var note = await Send(client, HttpMethod.Post, $"{ItemsPath(inv)}/{item1}/annotations", grantee, new { text = "grantee annotation" }))
+            Assert.AreEqual(HttpStatusCode.Created, note.StatusCode);
+        using (var mark = await Send(client, HttpMethod.Put, $"{ItemsPath(inv)}/{item2}/bookmark", grantee))
+            Assert.AreEqual(HttpStatusCode.Created, mark.StatusCode);
+        using (var compare = await Send(client, HttpMethod.Get, $"{ItemsPath(inv)}/comparison?left={item1}&right={item2}", grantee))
+            Assert.AreEqual(HttpStatusCode.OK, compare.StatusCode);
+        using (var unmark = await Send(client, HttpMethod.Delete, $"{ItemsPath(inv)}/{item2}/bookmark", grantee))
+            Assert.AreEqual(HttpStatusCode.NoContent, unmark.StatusCode);
+        using (var revoke = await Send(client, HttpMethod.Delete, $"{root}/shares/synthetic-other-analyst", owner))
+            Assert.AreEqual(HttpStatusCode.NoContent, revoke.StatusCode);
+        // Revocation closes reads and state transitions to the former grantee (the owner's identical calls succeed).
+        using (var revokedCompare = await Send(client, HttpMethod.Get, $"{ItemsPath(inv)}/comparison?left={item1}&right={item2}", grantee))
+            Assert.AreEqual(HttpStatusCode.NotFound, revokedCompare.StatusCode);
+        using (var revokedClose = await Send(client, HttpMethod.Post, $"{root}/close", grantee, new { expectedVersion = 0 }))
+            Assert.AreEqual(HttpStatusCode.NotFound, revokedClose.StatusCode);
+        using (var close = await Send(client, HttpMethod.Post, $"{root}/close", owner, new { expectedVersion = 0 }))
+            Assert.AreEqual(HttpStatusCode.OK, close.StatusCode);
+        using (var reopen = await Send(client, HttpMethod.Post, $"{root}/reopen", owner, new { expectedVersion = 1 }))
+            Assert.AreEqual(HttpStatusCode.OK, reopen.StatusCode);
+
+        // Positive control: the session really wrote workspace rows.
+        Assert.AreEqual(2, await db.TenantInvestigationEvidenceItems.AsNoTracking().CountAsync(i => i.InvestigationId == inv));
+        Assert.AreEqual(1, await db.TenantInvestigationAnnotations.AsNoTracking().CountAsync());
+        Assert.AreEqual(2, await db.TenantInvestigationStateEvents.AsNoTracking().CountAsync());
+
+        var after = await SourceSnapshotAsync(cs);
+        foreach (var (table, rows) in before)
+        {
+            CollectionAssert.AreEqual(rows, after[table], $"{table} changed during a workspace session");
+        }
+    }
+
+    private static async Task<Dictionary<string, List<string>>> SourceSnapshotAsync(string cs)
+    {
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var json = new System.Text.Json.JsonSerializerOptions
+        {
+            ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles,
+        };
+        async Task<List<string>> Rows<T>(IQueryable<T> query) where T : class =>
+            (await query.AsNoTracking().ToListAsync())
+                .Select(row => System.Text.Json.JsonSerializer.Serialize(row, json))
+                .OrderBy(row => row, StringComparer.Ordinal)
+                .ToList();
+        return new Dictionary<string, List<string>>
+        {
+            ["registry_entries"] = await Rows(db.TenantSourceRegistryEntries),
+            ["raw_retrievals"] = await Rows(db.TenantRawRetrievals),
+            ["parse_runs"] = await Rows(db.TenantParseRuns),
+            ["chunks"] = await Rows(db.TenantEvidenceChunks),
+            ["attestations"] = await Rows(db.TenantRetrievalAttestations),
+            ["verifications"] = await Rows(db.TenantEvidenceVerifications),
+            ["checkpoints"] = await Rows(db.TenantRetrievalCheckpoints),
+            ["fetch_policies"] = await Rows(db.TenantSourceFetchPolicies),
+            ["legacy_sources"] = await Rows(db.Sources),
+            ["legacy_evidence"] = await Rows(db.Evidences),
+        };
+    }
+
     private sealed record Item(Guid Id, Guid InvestigationId, Guid EvidenceVerificationId, string? Note, string CollectedBySubject, DateTime CreatedAtUtc);
 
     private sealed record ItemList(List<Item> Items);
