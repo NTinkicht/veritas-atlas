@@ -185,6 +185,133 @@ public sealed class EvidenceSearchTests
         StringAssert.StartsWith(stale.Hits[0].FreshnessEvaluatedAt, "2026-11-02T10:00:01");
     }
 
+    private sealed class MutablePolicies : ISourceFreshnessPolicyResolver
+    {
+        public Func<Guid, SourceFreshnessPolicyResolution?> Resolve { get; set; } = _ => null;
+        public Task<SourceFreshnessPolicyResolution?> ResolveAsync(Guid t, Guid s, CancellationToken ct) =>
+            Task.FromResult(Resolve(s));
+    }
+
+    private sealed class MutableRevisions : ISourceRevisionEvidenceProvider
+    {
+        public SourceRevisionEvidence Evidence { get; set; } = new(false, false, false);
+        public Task<SourceRevisionEvidence> GetAsync(Guid t, Guid r, CancellationToken ct) => Task.FromResult(Evidence);
+    }
+
+    private static SourceFreshnessPolicyResolution Both(SourceFreshnessPolicy p) => new(p, p);
+
+    /// <summary>
+    /// VER-P0-09 (#486): the registry policy, its version and the revision proof are re-read on every
+    /// request, including a next-page request that carries an older cursor. A policy that shrinks,
+    /// disappears or drifts from the asserted version, or a replacement proven mid-pagination, can
+    /// never keep an indexed record in the CURRENT filter.
+    /// </summary>
+    [TestMethod]
+    public async Task PolicyVersionAndRevisionChangesApplyToTheVeryNextPageAndRequest()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        foreach (var (key, word) in new[] { ("r1", "alpha"), ("r2", "beta"), ("r3", "gamma") })
+            await SeedAsync(db, TenantA, key, word, verify: true);
+        var policies = new MutablePolicies { Resolve = _ => Both(Policy) };
+        var revisions = new MutableRevisions();
+        var time = new MutableTime(At.AddMinutes(30));
+        var service = new EfEvidenceSearchService(db, new EfEvidenceFreshnessService(db, policies, revisions, time));
+
+        var first = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 2), CancellationToken.None);
+        Assert.AreEqual(2, first.Hits.Count);
+        Assert.IsNotNull(first.NextCursor);
+        var positive = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 2, cursor: first.NextCursor), CancellationToken.None);
+        Assert.AreEqual(1, positive.Hits.Count, "positive control: unchanged policy keeps the next page CURRENT");
+
+        // New policy version with a window the 30 minute old retrieval no longer fits.
+        policies.Resolve = _ => Both(Policy with { PolicyVersion = "v2", MaxRetrievalAgeSeconds = 60 });
+        var afterShrink = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 2, cursor: first.NextCursor), CancellationToken.None);
+        Assert.AreEqual(0, afterShrink.Hits.Count, "a cursor from before the policy change must not serve CURRENT hits");
+        var labelled = await service.SearchAsync(TenantA, Req(), CancellationToken.None);
+        Assert.AreEqual(3, labelled.Hits.Count);
+        Assert.IsTrue(labelled.Hits.All(h => h.Freshness == FreshnessState.Stale && !h.FreshnessEligible));
+
+        // Registry policy drifts from the policy the evidence was asserted under: Unknown, never CURRENT.
+        policies.Resolve = _ => new(Policy with { PolicyVersion = "v3" }, Policy);
+        var drift = await service.SearchAsync(TenantA, Req(), CancellationToken.None);
+        Assert.IsTrue(drift.Hits.All(h => h.Freshness == FreshnessState.Unknown && !h.FreshnessEligible));
+        Assert.AreEqual(0, (await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current), CancellationToken.None)).Hits.Count);
+
+        // Policy withdrawn entirely: fail closed.
+        policies.Resolve = _ => null;
+        Assert.IsTrue((await service.SearchAsync(TenantA, Req(), CancellationToken.None)).Hits
+            .All(h => h.Freshness == FreshnessState.Unknown && !h.FreshnessEligible));
+
+        // Restore the policy, then a verified replacement arrives between page 1 and page 2.
+        policies.Resolve = _ => Both(Policy);
+        var again = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 2), CancellationToken.None);
+        revisions.Evidence = new(true, true, false);
+        var unproven = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 2, cursor: again.NextCursor), CancellationToken.None);
+        Assert.AreEqual(1, unproven.Hits.Count, "positive control: an unauthenticated replacement claim does not supersede");
+        revisions.Evidence = new(true, true, true);
+        var superseded = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 2, cursor: again.NextCursor), CancellationToken.None);
+        Assert.AreEqual(0, superseded.Hits.Count, "a proven replacement removes the hit from the next CURRENT page");
+        var honest = await service.SearchAsync(TenantA, Req(), CancellationToken.None);
+        Assert.IsTrue(honest.Hits.All(h => h.Freshness == FreshnessState.Superseded && !h.FreshnessEligible));
+    }
+
+    /// <summary>VER-P0-09 (#486): a per-source max age decides each hit; sources never share a window.</summary>
+    [TestMethod]
+    public async Task EachSourceUsesItsOwnMaxAgeInOneSearch()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var shortRef = await SeedAsync(db, TenantA, "short", "alpha", verify: true);
+        var longRef = await SeedAsync(db, TenantA, "long", "beta", verify: true);
+        var shortSource = (await db.TenantSourceRegistryEntries.AsNoTracking()
+            .Where(e => e.TenantId == TenantA && e.CanonicalKey.EndsWith("/short")).Select(e => e.Id).ToListAsync()).Single();
+        var policies = new MutablePolicies
+        {
+            Resolve = id => Both(id == shortSource ? Policy with { MaxRetrievalAgeSeconds = 600 } : Policy with { MaxRetrievalAgeSeconds = 86_400 }),
+        };
+        var time = new MutableTime(At.AddHours(1));
+        var service = new EfEvidenceSearchService(db, new EfEvidenceFreshnessService(db, policies, new MutableRevisions(), time));
+
+        var current = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current), CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { longRef }, current.Hits.Select(h => h.EvidenceRef).ToArray());
+        var stale = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Stale), CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { shortRef }, stale.Hits.Select(h => h.EvidenceRef).ToArray());
+    }
+
+    /// <summary>VER-P0-09 (#486): a larger result set pages with no gap or duplicate, then ends with no cursor.</summary>
+    [TestMethod]
+    public async Task HighVolumePagingVisitsEveryVerifiedRecordExactlyOnce()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var expected = new List<string>();
+        for (var i = 0; i < 30; i++)
+            expected.Add(await SeedAsync(db, TenantA, "bulk" + i, "word" + i, verify: true));
+        await SeedAsync(db, TenantA, "unverified", "skipped", verify: false);
+        var service = Search(db, new MutableTime(At.AddMinutes(30)), Policy);
+
+        var seen = new List<string>();
+        string? cursor = null;
+        var pages = 0;
+        do
+        {
+            var page = await service.SearchAsync(TenantA, Req(freshness: FreshnessState.Current, size: 7, cursor: cursor), CancellationToken.None);
+            Assert.AreEqual(EvidenceSearchOutcome.Ok, page.Outcome);
+            Assert.IsTrue(page.Hits.Count <= 7);
+            seen.AddRange(page.Hits.Select(h => h.EvidenceRef));
+            cursor = page.NextCursor;
+            pages++;
+        } while (cursor is not null && pages < 20);
+
+        Assert.AreEqual(5, pages, "30 records at 7 per page");
+        Assert.AreEqual(30, seen.Distinct().Count(), "no duplicate across pages");
+        CollectionAssert.AreEquivalent(expected, seen, "no gap and no unverified record");
+    }
+
     [TestMethod]
     public async Task FiltersNarrowResultsByJurisdictionTypeSourceAndDate()
     {
