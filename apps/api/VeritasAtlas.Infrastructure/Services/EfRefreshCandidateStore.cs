@@ -21,6 +21,19 @@ public sealed class EfRefreshCandidateStore : IRefreshCandidateStore
                 .Max(r => (DateTime?)r.RetrievedAtUtc),
             LastFinalUri = _db.TenantRawRetrievals.Where(r => r.TenantId == s.TenantId && r.SourceEntryId == s.Id)
                 .OrderByDescending(r => r.RetrievedAtUtc).Select(r => r.FinalUri).FirstOrDefault(),
+            LastSuccessAtUtc = _db.TenantFetchAttempts.Where(a => a.TenantId == s.TenantId && a.SourceEntryId == s.Id && a.Outcome == "succeeded")
+                .Max(a => (DateTime?)a.AttemptedAtUtc),
+            LastFailureAtUtc = _db.TenantFetchAttempts.Where(a => a.TenantId == s.TenantId && a.SourceEntryId == s.Id && a.Outcome == "failed")
+                .Max(a => (DateTime?)a.AttemptedAtUtc),
+            ConsecutiveFailures = _db.TenantFetchAttempts.Count(a => a.TenantId == s.TenantId && a.SourceEntryId == s.Id && a.Outcome == "failed"
+                && (_db.TenantFetchAttempts.Where(o => o.TenantId == s.TenantId && o.SourceEntryId == s.Id && o.Outcome == "succeeded")
+                        .Max(o => (DateTime?)o.AttemptedAtUtc) == null
+                    || a.AttemptedAtUtc > _db.TenantFetchAttempts.Where(o => o.TenantId == s.TenantId && o.SourceEntryId == s.Id && o.Outcome == "succeeded")
+                        .Max(o => (DateTime?)o.AttemptedAtUtc))),
+            LastFailureHttpStatus = _db.TenantFetchAttempts.Where(a => a.TenantId == s.TenantId && a.SourceEntryId == s.Id && a.Outcome == "failed")
+                .OrderByDescending(a => a.AttemptedAtUtc).Select(a => a.HttpStatus).FirstOrDefault(),
+            LastFailureClass = _db.TenantFetchAttempts.Where(a => a.TenantId == s.TenantId && a.SourceEntryId == s.Id && a.Outcome == "failed")
+                .OrderByDescending(a => a.AttemptedAtUtc).Select(a => a.FailureClass).FirstOrDefault(),
             PolicyVersion = _db.TenantSourceFetchPolicies.Where(p => p.TenantId == s.TenantId && p.SourceRegistryEntryId == s.Id)
                 .OrderByDescending(p => p.Revision).Select(p => p.PolicyVersion).FirstOrDefault(),
             Jurisdiction = _db.TenantSourceFetchPolicies.Where(p => p.TenantId == s.TenantId && p.SourceRegistryEntryId == s.Id)
@@ -39,16 +52,22 @@ public sealed class EfRefreshCandidateStore : IRefreshCandidateStore
         public string? PolicyVersion { get; set; }
         public string? Jurisdiction { get; set; }
         public string? SourceType { get; set; }
+        public DateTime? LastSuccessAtUtc { get; set; }
+        public DateTime? LastFailureAtUtc { get; set; }
+        public int ConsecutiveFailures { get; set; }
+        public int? LastFailureHttpStatus { get; set; }
+        public string? LastFailureClass { get; set; }
 
         public RefreshCandidate ToModel() => new(
-            TenantId, SourceId, CanonicalKey, LastRetrievedAtUtc, LastFinalUri, PolicyVersion, Jurisdiction, SourceType);
+            TenantId, SourceId, CanonicalKey, LastRetrievedAtUtc, LastFinalUri, PolicyVersion, Jurisdiction, SourceType,
+            LastSuccessAtUtc, LastFailureAtUtc, ConsecutiveFailures, LastFailureHttpStatus, LastFailureClass);
     }
 
     public async Task<IReadOnlyList<RefreshCandidate>> ListWithPolicyAsync(int limit, CancellationToken cancellationToken) =>
         (await Candidates()
             .Where(c => c.PolicyVersion != null)
             .OrderBy(c => c.LastRetrievedAtUtc == null ? 0 : 1)
-            .ThenBy(c => c.LastRetrievedAtUtc)
+            .ThenBy(c => c.LastSuccessAtUtc > c.LastRetrievedAtUtc ? c.LastSuccessAtUtc : c.LastRetrievedAtUtc)
             .ThenBy(c => c.TenantId)
             .ThenBy(c => c.SourceId)
             .Take(Math.Clamp(limit, 1, ScheduledRefreshOptions.MaxCandidatesScanned))

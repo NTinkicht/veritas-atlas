@@ -25,6 +25,7 @@ public static class ScheduledRefresh
     {
         var options = ReadOptions(configuration);
         services.AddSingleton(options);
+        services.AddSingleton<RefreshRetryDeadlines>();
         services.AddScoped<SourceRefreshRunner>();
         if (options.Enabled) services.AddHostedService<ScheduledRefreshHostedService>();
         return services;

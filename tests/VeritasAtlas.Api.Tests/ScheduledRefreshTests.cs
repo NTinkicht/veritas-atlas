@@ -85,6 +85,35 @@ public sealed class ScheduledRefreshTests
             [In(S1, DateTime.SpecifyKind(Now.AddDays(-30), DateTimeKind.Unspecified))], Now, 86400, 3).Count);
     }
 
+    [TestMethod]
+    public void ARetryDeadlineBlocksEvenANeverRetrievedSourceUntilItPasses()
+    {
+        var future = Now.AddSeconds(300);
+        Assert.AreEqual(0, ScheduledRefreshSelector.SelectDue(
+            [new RefreshDueInput(TenantA, S1, null, null, future)], Now, 86400, 5).Count);
+        Assert.AreEqual(0, ScheduledRefreshSelector.SelectDue(
+            [new RefreshDueInput(TenantA, S1, Now.AddDays(-9), null, DateTime.SpecifyKind(Now.AddDays(-1), DateTimeKind.Unspecified))],
+            Now, 86400, 5).Count, "an unknown-zone deadline fails closed");
+        // Positive controls: at the deadline and with no deadline the same source is due.
+        Assert.AreEqual(1, ScheduledRefreshSelector.SelectDue(
+            [new RefreshDueInput(TenantA, S1, null, null, Now)], Now, 86400, 5).Count);
+        Assert.AreEqual(1, ScheduledRefreshSelector.SelectDue(
+            [new RefreshDueInput(TenantA, S1, null, null)], Now, 86400, 5).Count);
+    }
+
+    [TestMethod]
+    public void TheLedgerBackoffFloorFollowsTheExistingRetryPolicy()
+    {
+        var failed = Now.AddMinutes(-1);
+        Assert.AreEqual(failed.AddSeconds(2), ScheduledRefreshBackoff.NotBeforeUtc(failed, 1, 503, null));
+        Assert.AreEqual(failed.AddSeconds(4), ScheduledRefreshBackoff.NotBeforeUtc(failed, 2, null, "network"));
+        // Not retryable (404) and exhausted attempts still wait the maximum admitted delay, never zero.
+        Assert.AreEqual(failed.Add(SourceFetchRetrySchedule.MaxAdmittedDelay), ScheduledRefreshBackoff.NotBeforeUtc(failed, 1, 404, null));
+        Assert.AreEqual(failed.Add(SourceFetchRetrySchedule.MaxAdmittedDelay), ScheduledRefreshBackoff.NotBeforeUtc(failed, 3, 503, null));
+        Assert.AreEqual(failed.Add(SourceFetchRetrySchedule.MaxAdmittedDelay), ScheduledRefreshBackoff.NotBeforeUtc(failed, 1, null, "policy_denied"));
+        Assert.AreEqual(DateTimeKind.Utc, ScheduledRefreshBackoff.NotBeforeUtc(failed, 1, 503, null).Kind);
+    }
+
     // ---- options and registration: off by default ----
 
     private static IConfiguration Config(params (string, string)[] values) =>
@@ -247,6 +276,84 @@ public sealed class ScheduledRefreshTests
         Assert.AreEqual(2, fetcher.Calls.Count);
     }
 
+    [TestMethod]
+    public async Task AnUnchangedDuplicateRefreshCountsAsRefreshedSoTheSourceIsNotRefetchedEveryTick()
+    {
+        // Last raw retrieval is 2 days old (due), but a successful attempt 1 hour ago (unchanged bytes) refreshed it.
+        var refreshed = Cand(TenantA, S1, Now.AddDays(-2)) with { LastSuccessAtUtc = Now.AddHours(-1) };
+        var fetcher = new RecordingFetcher();
+        var summary = await Runner(new FakeStore(refreshed), fetcher)
+            .RunOnceAsync(new ScheduledRefreshOptions(Enabled: true), CancellationToken.None);
+        Assert.AreEqual(0, summary.Due);
+        Assert.AreEqual(0, fetcher.Calls.Count);
+
+        // Positive control: without the successful attempt the same source is due.
+        var control = new RecordingFetcher();
+        await Runner(new FakeStore(Cand(TenantA, S1, Now.AddDays(-2))), control)
+            .RunOnceAsync(new ScheduledRefreshOptions(Enabled: true), CancellationToken.None);
+        Assert.AreEqual(1, control.Calls.Count);
+    }
+
+    [TestMethod]
+    public async Task ARetryLaterDeadlineIsHonouredAcrossTicksAndClearedOnSuccess()
+    {
+        var clock = new MutableTime(Now);
+        var deadlines = new RefreshRetryDeadlines();
+        var retry = true;
+        var fetcher = new RecordingFetcher(_ => retry
+            ? new RawSourceFetchResult(RawSourceFetchStatus.RetryLater, "http_503", null, null, new DateTimeOffset(Now.AddSeconds(300), TimeSpan.Zero))
+            : new RawSourceFetchResult(RawSourceFetchStatus.Stored, null, Guid.NewGuid(), new string('b', 64), null));
+        var runner = new SourceRefreshRunner(
+            new FakeStore(Cand(TenantA, S1, null)), fetcher, new FailClosedSourceFreshnessPolicyResolver(), clock, deadlines);
+        var options = new ScheduledRefreshOptions(Enabled: true, IntervalSeconds: 60);
+
+        await runner.RunOnceAsync(options, CancellationToken.None);
+        Assert.AreEqual(1, fetcher.Calls.Count);
+        clock.Utc = Now.AddSeconds(60);
+        await runner.RunOnceAsync(options, CancellationToken.None);
+        clock.Utc = Now.AddSeconds(299);
+        await runner.RunOnceAsync(options, CancellationToken.None);
+        Assert.AreEqual(1, fetcher.Calls.Count, "no re-fetch before the publisher's Retry-After deadline");
+
+        retry = false;
+        clock.Utc = Now.AddSeconds(300);
+        await runner.RunOnceAsync(options, CancellationToken.None);
+        Assert.AreEqual(2, fetcher.Calls.Count, "positive control: due again at the deadline");
+        Assert.IsNull(deadlines.Get(TenantA, S1), "a success clears the deadline");
+    }
+
+    [TestMethod]
+    public async Task ARecentFailureFromTheLedgerBacksOffAndAnOldOneDoesNot()
+    {
+        var failedRecently = Cand(TenantA, S1, null) with
+        {
+            LastFailureAtUtc = Now.AddSeconds(-10), ConsecutiveFailures = 3, LastFailureHttpStatus = 503,
+        };
+        var fetcher = new RecordingFetcher();
+        var summary = await Runner(new FakeStore(failedRecently), fetcher)
+            .RunOnceAsync(new ScheduledRefreshOptions(Enabled: true), CancellationToken.None);
+        Assert.AreEqual(0, summary.Due, "exhausted attempts wait the maximum admitted delay");
+
+        // Positive control: the same failure long ago no longer blocks.
+        var f = new RecordingFetcher();
+        await Runner(new FakeStore(failedRecently with { LastFailureAtUtc = Now.AddHours(-1) }), f)
+            .RunOnceAsync(new ScheduledRefreshOptions(Enabled: true), CancellationToken.None);
+        Assert.AreEqual(1, f.Calls.Count);
+
+        // A failure older than the last success is not a backoff (control: the source is due only by age).
+        var healed = Cand(TenantA, S1, Now.AddDays(-2)) with { LastFailureAtUtc = Now.AddSeconds(-10), LastSuccessAtUtc = Now.AddDays(-2).AddSeconds(5) };
+        var g = new RecordingFetcher();
+        await Runner(new FakeStore(healed with { LastFailureAtUtc = Now.AddDays(-3) }), g)
+            .RunOnceAsync(new ScheduledRefreshOptions(Enabled: true), CancellationToken.None);
+        Assert.AreEqual(1, g.Calls.Count);
+    }
+
+    private sealed class MutableTime(DateTime utc) : TimeProvider
+    {
+        public DateTime Utc { get; set; } = utc;
+        public override DateTimeOffset GetUtcNow() => new(Utc, TimeSpan.Zero);
+    }
+
     // ---- endpoint ----
 
     private static string Sign(string? name, string[] roles, Guid? tenant)
@@ -372,6 +479,14 @@ public sealed class ScheduledRefreshTests
                 old.Id, "k1", "https://records.example.dz/old/final", Now.AddDays(-3), bytes), tenantAuditSubject, default);
             Assert.AreEqual(RawRetrievalRecordOutcome.Recorded, recorded.Outcome);
             _ = bare;
+            var attempts = new EfTenantFetchAttemptLedger(db, TimeProvider.System);
+            Assert.AreEqual(FetchAttemptRecordOutcome.Recorded, (await attempts.RecordAsync(TenantA, new FetchAttemptInput(
+                old.Id, "ok1", "https://records.example.dz/old", Now.AddHours(-2), FetchAttemptOutcome.Succeeded, null, null,
+                recorded.Record!.Id), tenantAuditSubject, default)).Outcome);
+            foreach (var (key, at) in new[] { ("f1", Now.AddMinutes(-30)), ("f2", Now.AddMinutes(-20)) })
+                Assert.AreEqual(FetchAttemptRecordOutcome.Recorded, (await attempts.RecordAsync(TenantA, new FetchAttemptInput(
+                    old.Id, key, "https://records.example.dz/old", at, FetchAttemptOutcome.Failed, FetchFailureClass.HttpStatus, 503,
+                    null), tenantAuditSubject, default)).Outcome);
         }
 
         await using var read = new VeritasAtlasDbContext(options);
@@ -384,6 +499,13 @@ public sealed class ScheduledRefreshTests
         Assert.AreEqual("https://records.example.dz/old/final", oldRow.LastFinalUri);
         Assert.AreEqual(Now.AddDays(-3), oldRow.LastRetrievedAtUtc);
         Assert.AreEqual("2026-10.1", oldRow.PolicyVersion);
+        Assert.AreEqual(Now.AddHours(-2), oldRow.LastSuccessAtUtc, "successful attempts advance recency");
+        Assert.AreEqual(Now.AddMinutes(-20), oldRow.LastFailureAtUtc);
+        Assert.AreEqual(2, oldRow.ConsecutiveFailures, "only failures after the last success count");
+        Assert.AreEqual(503, oldRow.LastFailureHttpStatus);
+        Assert.AreEqual("http_status", oldRow.LastFailureClass);
+        Assert.IsNull(list[0].LastSuccessAtUtc);
+        Assert.AreEqual(0, list[0].ConsecutiveFailures);
         Assert.AreEqual(1, (await store.ListWithPolicyAsync(1, default)).Count, "the limit is honoured");
 
         Assert.IsNotNull(await store.GetAsync(TenantA, oldRow.SourceId, default));
