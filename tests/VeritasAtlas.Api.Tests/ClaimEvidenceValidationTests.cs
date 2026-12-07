@@ -163,6 +163,58 @@ public sealed class ClaimEvidenceValidationTests
     }
 
     [TestMethod]
+    public async Task ARefetchedSourceWithChangedBytesNeverSubstitutesTheNewReferenceForTheOldCitation()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var r1 = await SeedAsync(db, TenantA, "r1", "alpha", verify: true);
+        var sourceId = await db.TenantRawRetrievals.AsNoTracking()
+            .Where(r => r.TenantId == TenantA).Select(r => r.SourceEntryId).SingleAsync();
+        var r2 = await SeedAsync(db, TenantA, "r2", "beta", verify: true, existingSource: sourceId);
+        Assert.AreNotEqual(r1, r2, "changed bytes mint a different immutable reference");
+        var retrievalsBefore = await db.TenantRawRetrievals.CountAsync();
+        var validator = Validator(db, Fresh, Policy);
+
+        var old = await validator.ValidateAsync(TenantA, Claim(true, null, Cite(r1)), CancellationToken.None);
+        Assert.IsTrue(old.Valid, old.Code);
+        Assert.AreEqual(1, old.Items.Count);
+        Assert.AreEqual(r1, old.Items[0].EvidenceRef, "the claim stays bound to the original reference");
+        var fresh = await validator.ValidateAsync(TenantA, Claim(true, null, Cite(r2)), CancellationToken.None);
+        Assert.IsTrue(fresh.Valid, fresh.Code);
+        Assert.AreEqual(r2, fresh.Items[0].EvidenceRef);
+
+        var both = await validator.ValidateAsync(TenantA, Claim(true, null, Cite(r1), Cite(r2)), CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { r1, r2 }, both.Items.Select(i => i.EvidenceRef).ToArray());
+        Assert.AreEqual(retrievalsBefore, await db.TenantRawRetrievals.CountAsync(), "validation never refetches or repairs");
+    }
+
+    private sealed class FixedRevisions(SourceRevisionEvidence evidence) : ISourceRevisionEvidenceProvider
+    {
+        public Task<SourceRevisionEvidence> GetAsync(Guid t, Guid r, CancellationToken ct) => Task.FromResult(evidence);
+    }
+
+    [TestMethod]
+    public async Task SupersededEvidenceIsRejectedForCurrentClaimsAndOnlyAnUnprovenReplacementStaysValid()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var r1 = await SeedAsync(db, TenantA, "r1", "alpha", verify: true);
+        EfClaimEvidenceValidationService With(SourceRevisionEvidence revision) =>
+            new(db, new EfEvidenceFreshnessService(db, new FixedPolicies(Policy), new FixedRevisions(revision), new FixedTime(Fresh)));
+
+        var proven = await With(new(true, true, true)).ValidateAsync(TenantA, Claim(true, null, Cite(r1)), CancellationToken.None);
+        Assert.IsFalse(proven.Valid);
+        Assert.AreEqual(ClaimEvidenceCodes.Stale, proven.Code);
+        Assert.AreEqual(FreshnessState.Superseded, proven.Items[0].Freshness);
+
+        var unproven = await With(new(true, true, false)).ValidateAsync(TenantA, Claim(true, null, Cite(r1)), CancellationToken.None);
+        Assert.IsTrue(unproven.Valid, unproven.Code);
+        Assert.AreEqual(FreshnessState.Current, unproven.Items[0].Freshness);
+    }
+
+    [TestMethod]
     public async Task EveryCitedItemMustValidateAndOneInvalidItemRejectsTheClaim()
     {
         if (Database() is not { } cs) return;
@@ -399,13 +451,14 @@ public sealed class ClaimEvidenceValidationTests
         }
     }
 
-    private static async Task<string> SeedAsync(VeritasAtlasDbContext db, Guid tenant, string key, string word, bool verify)
+    private static async Task<string> SeedAsync(
+        VeritasAtlasDbContext db, Guid tenant, string key, string word, bool verify, Guid? existingSource = null)
     {
         var doc = $"<Legislation SchemaVersion=\"1\"><P1 id=\"s1\">Section {word}.</P1></Legislation>";
-        var source = await new EfTenantSourceRegistry(db, TimeProvider.System)
-            .CreateAsync(tenant, "https://example.test/" + key, "synthetic-seeder", CancellationToken.None);
+        var sourceId = existingSource ?? (await new EfTenantSourceRegistry(db, TimeProvider.System)
+            .CreateAsync(tenant, "https://example.test/" + key, "synthetic-seeder", CancellationToken.None))!.Id;
         var recorded = await new EfTenantRawRetrievalLedger(db, TimeProvider.System).RecordAsync(
-            tenant, new RawRetrievalInput(source!.Id, key, Uri, At, Encoding.UTF8.GetBytes(doc)),
+            tenant, new RawRetrievalInput(sourceId, key, Uri, At, Encoding.UTF8.GetBytes(doc)),
             "synthetic-seeder", CancellationToken.None);
         Assert.AreEqual(RawRetrievalRecordOutcome.Recorded, recorded.Outcome);
         var retrieval = recorded.Record!.Id;
