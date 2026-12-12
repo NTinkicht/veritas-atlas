@@ -294,6 +294,62 @@ public sealed class TenantInvestigationEvidenceBatchTests
 
     private sealed record ItemList(List<Item> Items);
 
+    [TestMethod]
+    public async Task MaximumSizeBatchCommitsAtomicallyAndReplaysWithoutWritesOverRealPostgres()
+    {
+        if (Database() is not { } cs) return;
+        await TenantInvestigationEvidenceItemTests.ResetAsync(cs);
+        using var factory = new ApiFactory(cs);
+        using var client = factory.CreateClient();
+        await using var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+        var size = TenantInvestigationEvidenceLimits.MaxBatchSize;
+        var ids = new List<Guid>();
+        for (var i = 0; i < size; i++)
+        {
+            ids.Add(await TenantInvestigationEvidenceItemTests.SeedVerifiedAsync(db, TenantA, $"max{i}"));
+        }
+
+        var analyst = TenantInvestigationEvidenceItemTests.Sign("synthetic-analyst-a", ["analyst"], [TenantA.ToString("D")]);
+        var inv = await TenantInvestigationEvidenceItemTests.CreateInvestigationAsync(client, analyst);
+        var send = TenantInvestigationEvidenceItemTests.Send;
+        var full = new { items = ids.Select(id => new { evidenceVerificationId = id }).ToArray() };
+
+        // Bulk boundary: a full batch commits in one request, in input order. The bound is a generous regression
+        // guard against pathological per-row behaviour, not a latency SLO (that is VER-P1-07).
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var first = await send(client, HttpMethod.Post, BatchPath(inv), analyst, full);
+        clock.Stop();
+        Assert.AreEqual(HttpStatusCode.Created, first.StatusCode, await first.Content.ReadAsStringAsync());
+        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(30), $"max-size batch took {clock.Elapsed}");
+        var created = (await first.Content.ReadFromJsonAsync<BatchResponse>())!.Items;
+        CollectionAssert.AreEqual(ids, created.Select(x => x.Item.EvidenceVerificationId).ToList());
+        Assert.IsTrue(created.All(x => !x.Replayed));
+        Assert.AreEqual(size, await db.TenantInvestigationEvidenceItems.AsNoTracking().CountAsync());
+        Assert.AreEqual(size, await db.TenantAuditEvents.AsNoTracking().CountAsync(e => e.Action == "investigation.evidence_collected"));
+
+        // Replay of the identical full batch writes no row and no audit event.
+        using var again = await send(client, HttpMethod.Post, BatchPath(inv), analyst, full);
+        Assert.AreEqual(HttpStatusCode.OK, again.StatusCode);
+        Assert.IsTrue((await again.Content.ReadFromJsonAsync<BatchResponse>())!.Items.All(x => x.Replayed));
+        Assert.AreEqual(size, await db.TenantInvestigationEvidenceItems.AsNoTracking().CountAsync());
+        Assert.AreEqual(size, await db.TenantAuditEvents.AsNoTracking().CountAsync(e => e.Action == "investigation.evidence_collected"));
+
+        // Atomic at the boundary: one unknown entry in a full batch writes nothing from the others.
+        var fresh = new List<Guid>();
+        for (var i = 0; i < size - 1; i++)
+        {
+            fresh.Add(await TenantInvestigationEvidenceItemTests.SeedVerifiedAsync(db, TenantA, $"fresh{i}"));
+        }
+
+        var poisoned = new
+        {
+            items = fresh.Select(id => new { evidenceVerificationId = id }).Append(new { evidenceVerificationId = Guid.NewGuid() }).ToArray()
+        };
+        using var refused = await send(client, HttpMethod.Post, BatchPath(inv), analyst, poisoned);
+        Assert.AreEqual(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.AreEqual(size, await db.TenantInvestigationEvidenceItems.AsNoTracking().CountAsync(), "refused full batch wrote nothing");
+    }
+
     private static string? Database()
     {
         var connectionString = Environment.GetEnvironmentVariable("VERITAS_TEST_POSTGRES");
