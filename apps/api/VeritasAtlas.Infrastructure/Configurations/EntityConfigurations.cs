@@ -2177,3 +2177,43 @@ public sealed class TenantPublicationDisputeConfiguration : IEntityTypeConfigura
         // No FK (append-only parents): the guard trigger checks the revision and decision reference.
     }
 }
+
+public sealed class TenantPublicationRevisionEvidenceConfiguration : IEntityTypeConfiguration<VeritasAtlas.Infrastructure.Persistence.TenantPublicationRevisionEvidence>
+{
+    public void Configure(EntityTypeBuilder<VeritasAtlas.Infrastructure.Persistence.TenantPublicationRevisionEvidence> builder)
+    {
+        builder.ToTable("tenant_publication_revision_evidence", table =>
+        {
+            table.HasCheckConstraint(
+                "ck_tenant_publication_revision_evidence_tenant_id_not_empty",
+                "tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_revision_evidence_ref_shape",
+                "evidence_ref ~ '^ev1:[0-9a-f]{64}$'");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_revision_evidence_subject_shape",
+                "length(btrim(added_by_subject)) > 0 AND added_by_subject !~ '[\\x01-\\x1f\\x7f-\\x9f]'");
+            table.HasCheckConstraint(
+                "ck_tenant_publication_revision_evidence_policy_shape",
+                "historical_evidence_allowed OR NOT historical_time_context_preserved");
+        });
+
+        builder.HasKey(x => new { x.TenantId, x.RevisionId, x.EvidenceRef }).HasName("pk_tenant_publication_revision_evidence");
+        builder.Property(x => x.TenantId).HasColumnName("tenant_id").IsRequired();
+        builder.Property(x => x.RevisionId).HasColumnName("revision_id").IsRequired();
+        builder.Property(x => x.EvidenceRef).HasColumnName("evidence_ref").HasMaxLength(VeritasAtlas.Application.Interfaces.PublicationEvidenceLimits.EvidenceRefLength).IsRequired();
+        builder.Property(x => x.FreshnessRequired).HasColumnName("freshness_required").IsRequired();
+        builder.Property(x => x.HistoricalEvidenceAllowed).HasColumnName("historical_evidence_allowed").IsRequired();
+        builder.Property(x => x.HistoricalTimeContextPreserved).HasColumnName("historical_time_context_preserved").IsRequired();
+        builder.Property(x => x.AddedBySubject).HasColumnName("added_by_subject").HasMaxLength(200).IsRequired();
+        builder.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+        builder.HasOne<VeritasAtlas.Infrastructure.Persistence.TenantPublicationRevision>()
+            .WithMany()
+            .HasForeignKey(x => new { x.TenantId, x.RevisionId })
+            .HasPrincipalKey(x => new { x.TenantId, x.Id })
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_tenant_publication_revision_evidence_revision");
+        // The evidence reference itself has no FK (verification rows are append-only and keyed by id): the guard trigger checks
+        // that it is a verified reference of the same tenant.
+    }
+}

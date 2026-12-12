@@ -53,6 +53,7 @@ public sealed class VeritasAtlasDbContext : DbContext
     public DbSet<TenantPublicationReviewerAssignment> TenantPublicationReviewerAssignments => Set<TenantPublicationReviewerAssignment>();
     public DbSet<TenantPublicationComment> TenantPublicationComments => Set<TenantPublicationComment>();
     public DbSet<TenantPublicationDispute> TenantPublicationDisputes => Set<TenantPublicationDispute>();
+    public DbSet<TenantPublicationRevisionEvidence> TenantPublicationRevisionEvidence => Set<TenantPublicationRevisionEvidence>();
     public DbSet<TenantSavedSearch> TenantSavedSearches => Set<TenantSavedSearch>();
     public DbSet<TenantSavedSearchVersion> TenantSavedSearchVersions => Set<TenantSavedSearchVersion>();
     public DbSet<TenantInvestigationShare> TenantInvestigationShares => Set<TenantInvestigationShare>();
@@ -101,6 +102,7 @@ public sealed class VeritasAtlasDbContext : DbContext
         modelBuilder.ApplyConfiguration(new TenantPublicationReviewerAssignmentConfiguration());
         modelBuilder.ApplyConfiguration(new TenantPublicationCommentConfiguration());
         modelBuilder.ApplyConfiguration(new TenantPublicationDisputeConfiguration());
+        modelBuilder.ApplyConfiguration(new TenantPublicationRevisionEvidenceConfiguration());
         modelBuilder.ApplyConfiguration(new TenantSavedSearchConfiguration());
         modelBuilder.ApplyConfiguration(new TenantSavedSearchVersionConfiguration());
         modelBuilder.ApplyConfiguration(new TenantInvestigationShareConfiguration());

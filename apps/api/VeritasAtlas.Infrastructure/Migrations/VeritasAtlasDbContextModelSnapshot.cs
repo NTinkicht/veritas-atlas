@@ -2090,6 +2090,58 @@ namespace VeritasAtlas.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("VeritasAtlas.Infrastructure.Persistence.TenantPublicationRevisionEvidence", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("revision_id");
+
+                    b.Property<string>("EvidenceRef")
+                        .HasMaxLength(68)
+                        .HasColumnType("character varying(68)")
+                        .HasColumnName("evidence_ref");
+
+                    b.Property<string>("AddedBySubject")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("added_by_subject");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<bool>("FreshnessRequired")
+                        .HasColumnType("boolean")
+                        .HasColumnName("freshness_required");
+
+                    b.Property<bool>("HistoricalEvidenceAllowed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("historical_evidence_allowed");
+
+                    b.Property<bool>("HistoricalTimeContextPreserved")
+                        .HasColumnType("boolean")
+                        .HasColumnName("historical_time_context_preserved");
+
+                    b.HasKey("TenantId", "RevisionId", "EvidenceRef")
+                        .HasName("pk_tenant_publication_revision_evidence");
+
+                    b.ToTable("tenant_publication_revision_evidence", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_tenant_publication_revision_evidence_policy_shape", "historical_evidence_allowed OR NOT historical_time_context_preserved");
+
+                            t.HasCheckConstraint("ck_tenant_publication_revision_evidence_ref_shape", "evidence_ref ~ '^ev1:[0-9a-f]{64}$'");
+
+                            t.HasCheckConstraint("ck_tenant_publication_revision_evidence_subject_shape", "length(btrim(added_by_subject)) > 0 AND added_by_subject !~ '[\\x01-\\x1f\\x7f-\\x9f]'");
+
+                            t.HasCheckConstraint("ck_tenant_publication_revision_evidence_tenant_id_not_empty", "tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("VeritasAtlas.Infrastructure.Persistence.TenantPublicationReviewerAssignment", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -2869,6 +2921,16 @@ namespace VeritasAtlas.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_tenant_parse_runs_tenant_raw_retrieval");
+                });
+
+            modelBuilder.Entity("VeritasAtlas.Infrastructure.Persistence.TenantPublicationRevisionEvidence", b =>
+                {
+                    b.HasOne("VeritasAtlas.Infrastructure.Persistence.TenantPublicationRevision", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "RevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_tenant_publication_revision_evidence_revision");
                 });
 
             modelBuilder.Entity("VeritasAtlas.Infrastructure.Persistence.TenantPublicationTransition", b =>
