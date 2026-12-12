@@ -51,6 +51,7 @@ builder.Services.AddCors(options =>
 });
 
 builder.Services.AddVeritasAtlasInfrastructure(builder.Configuration);
+builder.Services.AddScheduledRefresh(builder.Configuration);
 
 ProductionBootstrapAuthenticator.ValidateConfiguration(
     builder.Configuration, builder.Environment.EnvironmentName);
