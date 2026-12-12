@@ -7,7 +7,7 @@
 **CI caveat:** the CI workflow provisions no PostgreSQL and sets no `VERITAS_TEST_POSTGRES`, so the PostgreSQL-backed tests below report Inconclusive in CI; a green CI run is not execution evidence for them (same limitation as VER-P0-17 and VER-P0-19).
 **Authority:** per PRODUCT.md section 6 decision 2 this record is authoritative only once merged after independent non-author review. Authored by Claude; a non-author reviewer must gate it. A `NOT_VERIFIED` record does not change the row's status.
 
-Production code: `apps/api/VeritasAtlas.Infrastructure/Migrations/` (31 forward migrations after `InitialCreate`, none edited in place), `apps/api/VeritasAtlas.Domain/Provenance/RetentionDeletionGate.cs`, `ITenantRetentionRecordStore` and its EF implementation, `TenantRawRetrievalRetentionController`, `docs/operations/BACKUP_RESTORE_RUNBOOK.md`.
+Production code: `apps/api/VeritasAtlas.Infrastructure/Migrations/` (31 migrations from `InitialCreate` forward, applied in order), `apps/api/VeritasAtlas.Domain/Provenance/RetentionDeletionGate.cs`, `ITenantRetentionRecordStore` and its EF implementation, `TenantRawRetrievalRetentionController`, `docs/operations/BACKUP_RESTORE_RUNBOOK.md`.
 
 ## Traceability: required test category -> evidence
 
