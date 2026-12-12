@@ -39,8 +39,9 @@ public sealed class EfPublicPublicationReader : IPublicPublicationReader
         // #511: the bound evidence is revalidated on every serve. Any invalid reference hides the revision. For a
         // freshness-required revision the server-derived currency replaces the publisher-supplied fact, so it is visible only
         // when bound evidence exists and is all current now. A revision without freshness requirement and with bound evidence
-        // is labelled from that evidence (historical evidence still needs the historical label); one without bound evidence
-        // keeps the audited stored fact.
+        // is labelled from that evidence (historical evidence still needs the historical label). #517: one without bound
+        // evidence keeps the audited stored fact only when it is non-current; a stored Current is never served as "current"
+        // because no server check derived it, so it is treated as Unknown (visible only as historical with its label).
         var standing = await _evidence.RevalidateAsync(row.TenantId, row.Id, cancellationToken);
         if (standing == PublicationEvidenceStanding.Invalid) return null;
         if (row.FreshnessRequired)
@@ -50,6 +51,10 @@ public sealed class EfPublicPublicationReader : IPublicPublicationReader
         else if (standing != PublicationEvidenceStanding.NoEvidence)
         {
             currency = standing == PublicationEvidenceStanding.Current ? EvidenceCurrency.Current : EvidenceCurrency.NonCurrent;
+        }
+        else if (currency == EvidenceCurrency.Current)
+        {
+            currency = EvidenceCurrency.Unknown;
         }
         DateTimeOffset? expires = row.ExpiresAtUtc is { } e ? new DateTimeOffset(DateTime.SpecifyKind(e, DateTimeKind.Utc)) : null;
 
