@@ -47,6 +47,12 @@ public sealed class ClaimRelationMinimalPairMatrixTests
         new("no value, negated same date", C("a", null, asOf: D1), C("b", null, neg: true, asOf: D1), ClaimRelation.Conflicting, ClaimRelationReasons.PolarityConflict),
         new("no value, negated later", C("old", null, asOf: D1), C("new", null, neg: true, asOf: D2), ClaimRelation.Superseded, ClaimRelationReasons.LaterAsOfSupersedes, "old", "new"),
         new("no value, negated undated", C("a", null), C("b", null, neg: true, asOf: D1), ClaimRelation.Unresolved, ClaimRelationReasons.AsOfMissing),
+        // Value-present vs value-absent: different claim shapes stay unresolved whatever the dates or polarity (#495).
+        new("value vs no value, same date", C("a", "5", asOf: D1), C("b", null, asOf: D1), ClaimRelation.Unresolved, ClaimRelationReasons.ValueShapeMismatch),
+        new("value vs no value, later date", C("a", "5", asOf: D1), C("b", null, asOf: D2), ClaimRelation.Unresolved, ClaimRelationReasons.ValueShapeMismatch),
+        new("value vs no value, undated", C("a", "5"), C("b", null), ClaimRelation.Unresolved, ClaimRelationReasons.ValueShapeMismatch),
+        new("value vs no value, negated", C("a", "5", asOf: D1), C("b", null, neg: true, asOf: D1), ClaimRelation.Unresolved, ClaimRelationReasons.ValueShapeMismatch),
+        new("value vs blank value, negated", C("a", "5", neg: true, asOf: D1), C("b", "  ", asOf: D2), ClaimRelation.Unresolved, ClaimRelationReasons.ValueShapeMismatch),
         // Entity collisions and unresolved entities (uncertainty is never promoted to a conflict).
         new("name collision, different values", C("a", "5", asOf: D1), C("b", "9", key: "ent-2", asOf: D1), ClaimRelation.Unrelated, ClaimRelationReasons.EntityKeyMismatch),
         new("name collision, same value", C("a"), C("b", key: "ent-2"), ClaimRelation.Unrelated, ClaimRelationReasons.EntityKeyMismatch),

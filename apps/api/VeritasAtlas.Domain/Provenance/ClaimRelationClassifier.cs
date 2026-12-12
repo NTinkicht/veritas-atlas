@@ -18,6 +18,7 @@ public static class ClaimRelationReasons
     public const string AsOfMissing = "as_of_missing";
     public const string BothNegatedDifferentValue = "both_negated_different_value";
     public const string OppositePolarityDifferentValue = "opposite_polarity_different_value";
+    public const string ValueShapeMismatch = "value_shape_mismatch";
 }
 
 /// <summary>A structured, tenant-scoped factual claim. <see cref="EntityKey"/> is the resolved canonical entity id, if any.</summary>
@@ -54,6 +55,11 @@ public static class ClaimRelationClassifier
         // Same name, different resolved entity: a name collision, not a contradiction.
         if (!string.Equals(a.EntityKey, b.EntityKey, StringComparison.Ordinal))
             return R(a, b, ClaimRelation.Unrelated, ClaimRelationReasons.EntityKeyMismatch);
+
+        // A value-bearing claim and a value-less (boolean-shaped) claim have different shapes: the classifier
+        // cannot tell whether they disagree, so the pair is Unresolved, never a conflict or supersession (#495).
+        if ((Norm(a.Value).Length == 0) != (Norm(b.Value).Length == 0))
+            return R(a, b, ClaimRelation.Unresolved, ClaimRelationReasons.ValueShapeMismatch);
 
         var sameValue = Norm(a.Value) == Norm(b.Value);
         if (sameValue)
