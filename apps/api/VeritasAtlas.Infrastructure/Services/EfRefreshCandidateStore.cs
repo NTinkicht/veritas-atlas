@@ -63,8 +63,13 @@ public sealed class EfRefreshCandidateStore : IRefreshCandidateStore
             LastSuccessAtUtc, LastFailureAtUtc, ConsecutiveFailures, LastFailureHttpStatus, LastFailureClass);
     }
 
-    public async Task<IReadOnlyList<RefreshCandidate>> ListWithPolicyAsync(int limit, CancellationToken cancellationToken) =>
-        (await Candidates()
+    /// <summary>Upper bound of ordered pages read while skipping keys that are not usable refresh locators.</summary>
+    private const int MaxPages = 20;
+
+    public async Task<IReadOnlyList<RefreshCandidate>> ListWithPolicyAsync(int limit, CancellationToken cancellationToken)
+    {
+        limit = Math.Clamp(limit, 1, ScheduledRefreshOptions.MaxCandidatesScanned);
+        var ordered = Candidates()
             .Where(c => c.PolicyVersion != null
                 && (EF.Functions.ILike(c.CanonicalKey, "https://%") || EF.Functions.ILike(c.CanonicalKey, "http://%")))
             // Never-attempted first, then least-recently-attempted: a failing never-retrieved source moves
@@ -72,9 +77,20 @@ public sealed class EfRefreshCandidateStore : IRefreshCandidateStore
             .OrderBy(c => c.LastRetrievedAtUtc == null && c.LastSuccessAtUtc == null && c.LastFailureAtUtc == null ? 0 : 1)
             .ThenBy(c => EF.Functions.Greatest(c.LastRetrievedAtUtc, c.LastSuccessAtUtc, c.LastFailureAtUtc))
             .ThenBy(c => c.TenantId)
-            .ThenBy(c => c.SourceId)
-            .Take(Math.Clamp(limit, 1, ScheduledRefreshOptions.MaxCandidatesScanned))
-            .ToListAsync(cancellationToken)).Select(r => r.ToModel()).ToList();
+            .ThenBy(c => c.SourceId);
+
+        // The prefix filter admits keys SourceRefreshLocator rejects (embedded credentials, whitespace...). Those are never
+        // attempted, so they would stay first forever: page past them so valid sources behind them are still reached.
+        var result = new List<RefreshCandidate>(limit);
+        for (var page = 0; page < MaxPages && result.Count < limit; page++)
+        {
+            var rows = await ordered.Skip(page * limit).Take(limit).ToListAsync(cancellationToken);
+            foreach (var model in rows.Select(r => r.ToModel()))
+                if (model.RefreshLocator is not null && result.Count < limit) result.Add(model);
+            if (rows.Count < limit) break;
+        }
+        return result;
+    }
 
     public async Task<RefreshCandidate?> GetAsync(Guid tenantId, Guid sourceId, CancellationToken cancellationToken) =>
         (await Candidates().Where(c => c.TenantId == tenantId && c.SourceId == sourceId)

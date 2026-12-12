@@ -74,7 +74,7 @@ public sealed class RefreshRetryDeadlines
 
 public interface IRefreshCandidateStore
 {
-    /// <summary>Sources of every tenant that have a current fetch policy and an http(s) canonical key,
+    /// <summary>Sources of every tenant that have a current fetch policy and a usable http(s) refresh locator (keys the locator rules reject are skipped, paging past them),
     /// never-attempted first then least-recently-attempted (retrieval, success or failure) first, at most <paramref name="limit"/>. Raw bytes are never read.</summary>
     Task<IReadOnlyList<RefreshCandidate>> ListWithPolicyAsync(int limit, CancellationToken cancellationToken);
 
@@ -134,7 +134,8 @@ public sealed class SourceRefreshRunner
                 notBefore = ScheduledRefreshBackoff.NotBeforeUtc(failedAt, c.ConsecutiveFailures, c.LastFailureHttpStatus, c.LastFailureClass);
             if (_deadlines.Get(c.TenantId, c.SourceId) is { } exact && (notBefore is null || exact > notBefore)) notBefore = exact;
             inputs.Add(new RefreshDueInput(
-                c.TenantId, c.SourceId, last, resolved?.RegistryPolicy?.MaxRetrievalAgeSeconds, notBefore));
+                c.TenantId, c.SourceId, last, resolved?.RegistryPolicy?.MaxRetrievalAgeSeconds, notBefore,
+                Latest(last, c.LastFailureAtUtc)));
         }
 
         var due = ScheduledRefreshSelector.SelectDue(inputs, now, options.DefaultMaxAgeSeconds, options.BatchSize);

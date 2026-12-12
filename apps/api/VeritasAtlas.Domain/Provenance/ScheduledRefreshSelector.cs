@@ -2,7 +2,12 @@ namespace VeritasAtlas.Domain.Provenance;
 
 /// <summary>One source as the refresh scheduler sees it; times are the last stored retrieval.</summary>
 public sealed record RefreshDueInput(
-    Guid TenantId, Guid SourceId, DateTime? LastRetrievedAtUtc, long? MaxAgeSeconds, DateTime? NotBeforeUtc = null);
+    Guid TenantId, Guid SourceId, DateTime? LastRetrievedAtUtc, long? MaxAgeSeconds, DateTime? NotBeforeUtc = null, DateTime? LastAttemptedAtUtc = null)
+{
+    /// <summary>Most recent sign of an attempt (retrieval, success or failure); null only when never attempted.</summary>
+    public DateTime? EffectiveAttemptAtUtc =>
+        LastAttemptedAtUtc is not { } a ? LastRetrievedAtUtc : LastRetrievedAtUtc is not { } r ? a : a > r ? a : r;
+}
 
 /// <summary>
 /// VER-P0-06/VER-P1-03 slice 1 (#477): pure, deterministic choice of which sources a scheduled
@@ -22,8 +27,10 @@ public static class ScheduledRefreshSelector
 
         return candidates
             .Where(c => IsDue(c, nowUtc, defaultMaxAgeSeconds))
-            .OrderBy(c => c.LastRetrievedAtUtc is null ? 0 : 1)
-            .ThenBy(c => c.LastRetrievedAtUtc)
+            // Never-attempted first, then least-recently-attempted (failures included): a source that keeps
+            // failing yields to the others each tick instead of being re-selected forever under a small batch.
+            .OrderBy(c => c.EffectiveAttemptAtUtc is null ? 0 : 1)
+            .ThenBy(c => c.EffectiveAttemptAtUtc)
             .ThenBy(c => c.TenantId)
             .ThenBy(c => c.SourceId)
             .Take(batchSize)

@@ -57,6 +57,31 @@ public sealed class ScheduledRefreshTests
     }
 
     [TestMethod]
+    public void AFailingSourceYieldsToAnUnattemptedOneUnderASmallBatch()
+    {
+        var day = 86400L;
+        // S1 sorts first and was never retrieved but failed 2h ago; S2 was never attempted at all.
+        var failing = new RefreshDueInput(TenantA, S1, null, null, null, Now.AddHours(-2));
+        var fresh = In(S2, null);
+        Assert.AreEqual(S2, ScheduledRefreshSelector.SelectDue([failing, fresh], Now, day, 1).Single().SourceId);
+        Assert.AreEqual(S2, ScheduledRefreshSelector.SelectDue([fresh, failing], Now, day, 1).Single().SourceId);
+        // Positive control: once both were attempted, the least recently attempted goes first.
+        var older = new RefreshDueInput(TenantA, S3, null, null, null, Now.AddHours(-5));
+        Assert.AreEqual(S3, ScheduledRefreshSelector.SelectDue([failing, older], Now, day, 1).Single().SourceId);
+    }
+
+    [TestMethod]
+    public async Task TheRunnerOrdersByFailureRecencySoAFailingNeverRetrievedSourceDoesNotStarveOthers()
+    {
+        var failing = Cand(TenantA, S1, null) with { LastFailureAtUtc = Now.AddHours(-2), ConsecutiveFailures = 1, LastFailureHttpStatus = 503 };
+        var untouched = Cand(TenantA, S2, null);
+        var fetcher = new RecordingFetcher();
+        await Runner(new FakeStore(failing, untouched), fetcher)
+            .RunOnceAsync(new ScheduledRefreshOptions(true, 3600, 1, 86400), default);
+        Assert.AreEqual(S2, fetcher.Calls.Single().Request.SourceEntryId);
+    }
+
+    [TestMethod]
     public void ThePolicyAgeOverridesTheDefaultAndSelectionIsOrderIndependent()
     {
         var fresh = Now.AddSeconds(-7200);
@@ -571,6 +596,43 @@ public sealed class ScheduledRefreshTests
 
         Assert.IsNotNull(await store.GetAsync(TenantA, oldRow.SourceId, default));
         Assert.IsNull(await store.GetAsync(TenantB, oldRow.SourceId, default), "another tenant's source is a missing one");
+    }
+
+    [TestMethod]
+    public async Task InvalidLocatorKeysCannotMonopolizeTheCandidateWindow()
+    {
+        var cs = Database();
+        if (cs is null) return;
+        var options = new DbContextOptionsBuilder<VeritasAtlasDbContext>().UseNpgsql(cs).Options;
+        await using (var reset = new VeritasAtlasDbContext(options))
+        {
+            await reset.Database.EnsureDeletedAsync();
+            await reset.Database.MigrateAsync();
+        }
+
+        Guid validId;
+        await using (var db = new VeritasAtlasDbContext(options))
+        {
+            var sources = new EfTenantSourceRegistry(db, TimeProvider.System);
+            var policies = new EfTenantSourceFetchPolicyRegistry(db, TimeProvider.System);
+            // Smaller tenant id and never attempted: the invalid keys sort ahead of the valid one.
+            for (var i = 0; i < 3; i++)
+            {
+                var bad = await sources.CreateAsync(TenantA, $"https://user:pw@records.example.org/{i}", "synthetic-admin", default);
+                Assert.IsNotNull(bad, "the registry accepts the key, so the store must cope with it");
+                await policies.ProposeAsync(TenantA, bad.Id, new SourceFetchPolicy(
+                    "2026-10.1", "dz", "court_record", ["records.example.org"], ["https"], [443], 1), true, "synthetic-admin", default);
+            }
+            var good = await sources.CreateAsync(TenantB, "https://records.example.org/good", "synthetic-admin", default);
+            validId = good!.Id;
+            await policies.ProposeAsync(TenantB, validId, new SourceFetchPolicy(
+                "2026-10.1", "dz", "court_record", ["records.example.org"], ["https"], [443], 1), true, "synthetic-admin", default);
+        }
+
+        await using var read = new VeritasAtlasDbContext(options);
+        var list = await new EfRefreshCandidateStore(read).ListWithPolicyAsync(2, default);
+        Assert.AreEqual(validId, list.Single().SourceId, "the valid source behind the invalid keys is reached");
+        Assert.IsTrue(list.All(c => c.RefreshLocator is not null));
     }
 
     private sealed class ApiFactory(IRefreshCandidateStore? store = null, IRawSourceFetcher? fetcher = null)
