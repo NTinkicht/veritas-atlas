@@ -13,11 +13,13 @@ public sealed class EfPublicPublicationReader : IPublicPublicationReader
     private static readonly JsonSerializerOptions CitationOptions = new(JsonSerializerDefaults.Web);
     private readonly VeritasAtlasDbContext _db;
     private readonly TimeProvider _time;
+    private readonly IPublicationEvidenceRevalidator _evidence;
 
-    public EfPublicPublicationReader(VeritasAtlasDbContext db, TimeProvider time)
+    public EfPublicPublicationReader(VeritasAtlasDbContext db, TimeProvider time, IPublicationEvidenceRevalidator evidence)
     {
         _db = db;
         _time = time;
+        _evidence = evidence;
     }
 
     public async Task<PublicPublicationView?> GetAsync(Guid revisionId, CancellationToken cancellationToken)
@@ -29,8 +31,26 @@ public sealed class EfPublicPublicationReader : IPublicPublicationReader
         var row = rows[0];
 
         if (!Enum.TryParse<LifecycleState>(row.State, ignoreCase: false, out var state)) return null;
+        // Only a Published revision can ever be visible (PublicReaderGate); skip evidence work for anything else.
+        if (state != LifecycleState.Published) return null;
         var currency = Enum.TryParse<EvidenceCurrency>(row.EvidenceCurrency, ignoreCase: false, out var parsed)
             ? parsed : EvidenceCurrency.Unknown;
+
+        // #511: the bound evidence is revalidated on every serve. Any invalid reference hides the revision. For a
+        // freshness-required revision the server-derived currency replaces the publisher-supplied fact, so it is visible only
+        // when bound evidence exists and is all current now. A revision without freshness requirement and with bound evidence
+        // is labelled from that evidence (historical evidence still needs the historical label); one without bound evidence
+        // keeps the audited stored fact.
+        var standing = await _evidence.RevalidateAsync(row.TenantId, row.Id, cancellationToken);
+        if (standing == PublicationEvidenceStanding.Invalid) return null;
+        if (row.FreshnessRequired)
+        {
+            currency = standing == PublicationEvidenceStanding.Current ? EvidenceCurrency.Current : EvidenceCurrency.Unknown;
+        }
+        else if (standing != PublicationEvidenceStanding.NoEvidence)
+        {
+            currency = standing == PublicationEvidenceStanding.Current ? EvidenceCurrency.Current : EvidenceCurrency.NonCurrent;
+        }
         DateTimeOffset? expires = row.ExpiresAtUtc is { } e ? new DateTimeOffset(DateTime.SpecifyKind(e, DateTimeKind.Utc)) : null;
 
         var decision = PublicReaderGate.Evaluate(new PublicReaderFacts(
