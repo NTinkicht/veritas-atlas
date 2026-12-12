@@ -37,7 +37,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ClaimSliceService>();
         services.AddScoped<IContradictionService, ContradictionService>();
         services.AddScoped<ICaseService, CaseService>();
-        services.AddScoped<IConfidenceService, ConfidenceService>();
         services.AddScoped<IAgentRunService, AgentRunService>();
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<IPublicationService, PublicationService>();
