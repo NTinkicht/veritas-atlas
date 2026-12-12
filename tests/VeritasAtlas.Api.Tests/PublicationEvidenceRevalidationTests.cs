@@ -17,34 +17,34 @@ namespace VeritasAtlas.Api.Tests;
 [TestClass]
 public sealed class PublicationEvidenceRevalidationTests
 {
-    private static readonly Guid TenantA = Guid.Parse("a1111111-1111-4111-8111-111111111111");
+    internal static readonly Guid TenantA = Guid.Parse("a1111111-1111-4111-8111-111111111111");
     private static readonly Guid TenantB = Guid.Parse("b2222222-2222-4222-8222-222222222222");
-    private static readonly DateTime At = new(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);
-    private static readonly DateTime Fresh = At.AddMinutes(30);
-    private static readonly DateTime Aged = At.AddHours(3);
+    internal static readonly DateTime At = new(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);
+    internal static readonly DateTime Fresh = At.AddMinutes(30);
+    internal static readonly DateTime Aged = At.AddHours(3);
     private const string Uri = "https://www.legislation.gov.uk/synthetic/act/1/data.xml";
-    private static readonly SourceFreshnessPolicy Policy = new("p1", "v1", "synthetic", true, 3600, "etag", false, "registry");
+    internal static readonly SourceFreshnessPolicy Policy = new("p1", "v1", "synthetic", true, 3600, "etag", false, "registry");
 
-    private sealed class FixedPolicies(SourceFreshnessPolicy? policy) : ISourceFreshnessPolicyResolver
+    internal sealed class FixedPolicies(SourceFreshnessPolicy? policy) : ISourceFreshnessPolicyResolver
     {
         public Task<SourceFreshnessPolicyResolution?> ResolveAsync(Guid t, Guid s, CancellationToken ct) =>
             Task.FromResult<SourceFreshnessPolicyResolution?>(policy is null ? null : new(policy, policy));
     }
 
-    private sealed class Revisions(bool replaced) : ISourceRevisionEvidenceProvider
+    internal sealed class Revisions(bool replaced) : ISourceRevisionEvidenceProvider
     {
         public Task<SourceRevisionEvidence> GetAsync(Guid t, Guid r, CancellationToken ct) =>
             Task.FromResult(new SourceRevisionEvidence(replaced, replaced, replaced));
     }
 
-    private sealed class EchoVerifier : IPublisherBindingVerifier
+    internal sealed class EchoVerifier : IPublisherBindingVerifier
     {
         public Task<PublisherBindingVerification> VerifyAsync(AttestationClaim c, CancellationToken ct) =>
             Task.FromResult(new PublisherBindingVerification(
                 c.PublisherIdentity, c.BindingMechanism, c.BindingReference, c.FinalUri, c.ContentSha256, true));
     }
 
-    private sealed class FixedTime(DateTime utc) : TimeProvider
+    internal sealed class FixedTime(DateTime utc) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => new(utc, TimeSpan.Zero);
     }
@@ -186,7 +186,7 @@ public sealed class PublicationEvidenceRevalidationTests
         return id;
     }
 
-    private static async Task<string> SeedAsync(VeritasAtlasDbContext db, Guid tenant, string key, string word)
+    internal static async Task<string> SeedAsync(VeritasAtlasDbContext db, Guid tenant, string key, string word)
     {
         var doc = $"<Legislation SchemaVersion=\"1\"><P1 id=\"s1\">Section {word}.</P1></Legislation>";
         var sourceId = (await new EfTenantSourceRegistry(db, TimeProvider.System)
@@ -250,4 +250,11 @@ internal sealed class StoredFactsEvidenceRevalidator(VeritasAtlasDbContext db) :
             cancellationToken);
         return current ? PublicationEvidenceStanding.Current : PublicationEvidenceStanding.NoEvidence;
     }
+}
+
+/// <summary>Test double for suites that pin lifecycle mechanics rather than evidence: every revision's bound evidence is current. Evidence gating of Approve/Publish is covered by <see cref="PublicationTransitionEvidenceTests"/>.</summary>
+internal sealed class AlwaysCurrentEvidenceRevalidator : IPublicationEvidenceRevalidator
+{
+    public Task<PublicationEvidenceStanding> RevalidateAsync(Guid tenantId, Guid revisionId, CancellationToken cancellationToken) =>
+        Task.FromResult(PublicationEvidenceStanding.Current);
 }

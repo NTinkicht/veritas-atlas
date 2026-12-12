@@ -76,6 +76,28 @@ public sealed class TenantPublicationRevisionEndpointTests
     }
 
     [TestMethod]
+    public async Task EvidenceRefusalsOfATransitionAreConflictsWhileOtherDenialsStayForbidden()
+    {
+        var id = Guid.NewGuid();
+        var reviewer = Sign("synthetic-reviewer", ["reviewer"], [TenantA.ToString("D")]);
+        var body = new { action = "Approve", expectedVersion = 1, operationId = "op-evidence" };
+        foreach (var code in new[] { PublicationEvidenceDenials.EvidenceInvalid, PublicationEvidenceDenials.EvidenceNotCurrent })
+        {
+            using var factory = new ApiFactory(store: new CountingStore(code));
+            using var client = factory.CreateClient();
+            using var refused = await Send(client, HttpMethod.Post, $"{Base}/{id}/transitions", reviewer, body);
+            Assert.AreEqual(HttpStatusCode.Conflict, refused.StatusCode, code);
+            StringAssert.Contains(await refused.Content.ReadAsStringAsync(), code);
+        }
+
+        // Positive control: a non-evidence denial from the same route is still 403, so the 409 above is the evidence mapping.
+        using var control = new ApiFactory(store: new CountingStore("self_approval_denied"));
+        using var controlClient = control.CreateClient();
+        using var forbidden = await Send(controlClient, HttpMethod.Post, $"{Base}/{id}/transitions", reviewer, body);
+        Assert.AreEqual(HttpStatusCode.Forbidden, forbidden.StatusCode);
+    }
+
+    [TestMethod]
     public async Task OnlyAnAuthorMayCreateADraftAndBadBodiesAreRejected()
     {
         var store = new CountingStore();
@@ -391,7 +413,7 @@ public sealed class TenantPublicationRevisionEndpointTests
     }
 
     /// <summary>Store double that counts calls and never finds anything.</summary>
-    private sealed class CountingStore : ITenantPublicationRevisionStore
+    private sealed class CountingStore(string? transitionDenial = null) : ITenantPublicationRevisionStore
     {
         private int _calls;
         public int Calls => _calls;
@@ -423,7 +445,9 @@ public sealed class TenantPublicationRevisionEndpointTests
             long expectedVersion, string operationId, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _calls);
-            return Task.FromResult(new PublicationTransitionResult(PublicationTransitionOutcome.NotFound, null, null));
+            return Task.FromResult(transitionDenial is null
+                ? new PublicationTransitionResult(PublicationTransitionOutcome.NotFound, null, null)
+                : new PublicationTransitionResult(PublicationTransitionOutcome.Denied, transitionDenial, null));
         }
 
         public Task<VisibilityChangeResult> SetVisibilityAsync(
@@ -450,6 +474,8 @@ public sealed class TenantPublicationRevisionEndpointTests
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IAccessTokenRevocationStore>(new InMemoryAccessTokenRevocationStore());
+                // This suite pins lifecycle mechanics; evidence gating of the transitions is PublicationTransitionEvidenceTests.
+                services.AddScoped<IPublicationEvidenceRevalidator>(_ => new AlwaysCurrentEvidenceRevalidator());
                 if (store is not null) services.AddSingleton(store);
             });
         }
