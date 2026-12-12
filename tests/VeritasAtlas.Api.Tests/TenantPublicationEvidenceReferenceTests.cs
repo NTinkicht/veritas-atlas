@@ -241,6 +241,55 @@ public sealed class TenantPublicationEvidenceReferenceTests
         Assert.AreEqual(1, await RowCountAsync(cs));
     }
 
+    [TestMethod]
+    public async Task ConcurrentSubmitDuringBindingYieldsNotDraftNotAServerErrorOverRealPostgres()
+    {
+        if (Database() is not { } cs) return;
+        await TenantInvestigationEvidenceItemTests.ResetAsync(cs);
+        using var factory = new ApiFactory(cs);
+        using var client = factory.CreateClient();
+        var author = Token("synthetic-author", "operator", TenantA);
+        var raced = await CreateDraftAsync(client, author);
+        var control = await CreateDraftAsync(client, author);
+        string evidenceRef;
+        await using (var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs)))
+        {
+            var verification = await TenantInvestigationEvidenceItemTests.SeedVerifiedAsync(db, TenantA, "own");
+            evidenceRef = (await db.TenantEvidenceVerifications.AsNoTracking().SingleAsync(x => x.Id == verification)).ParentEvidenceRef;
+        }
+
+        var input = new PublicationEvidenceReferenceInput(evidenceRef, true, false, false);
+
+        // Positive control: with no concurrent Submit the same call binds.
+        await using (var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs)))
+        {
+            var ok = await new EfTenantPublicationEvidenceStore(db, TimeProvider.System).AddAsync(TenantA, control, input, "a", default);
+            Assert.AreEqual(PublicationEvidenceAddOutcome.Added, ok.Outcome);
+        }
+
+        // A Submit holds the revision row (uncommitted) while the bind starts, then commits.
+        await using var connection = new NpgsqlConnection(cs);
+        await connection.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        await using (var submit = new NpgsqlCommand(
+            "UPDATE tenant_publication_revisions SET state = 'Submitted', version = 1, last_operation_id = 'race-op', last_action = 'Submit' WHERE tenant_id = @t AND id = @r;" +
+            "INSERT INTO tenant_publication_transitions (tenant_id, revision_id, version, operation_id, action, from_state, to_state, actor_id, actor_role, occurred_at_utc) " +
+            "VALUES (@t, @r, 1, 'race-op', 'Submit', 'Draft', 'Submitted', 'a', 'Analyst', now())", connection, tx))
+        {
+            submit.Parameters.AddWithValue("t", TenantA);
+            submit.Parameters.AddWithValue("r", raced);
+            await submit.ExecuteNonQueryAsync();
+        }
+
+        await using var db2 = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+        var pending = new EfTenantPublicationEvidenceStore(db2, TimeProvider.System).AddAsync(TenantA, raced, input, "a", default);
+        await Task.Delay(500);
+        await tx.CommitAsync();
+        var result = await pending;
+        Assert.AreEqual(PublicationEvidenceAddOutcome.NotDraft, result.Outcome);
+        Assert.AreEqual(1, await RowCountAsync(cs), "only the control binding exists");
+    }
+
     private static async Task SeedFakeVerificationAsync(string cs, Guid tenant, string evidenceRef)
     {
         await using var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));

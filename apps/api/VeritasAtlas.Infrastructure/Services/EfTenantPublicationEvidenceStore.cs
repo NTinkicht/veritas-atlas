@@ -39,8 +39,11 @@ public sealed class EfTenantPublicationEvidenceStore : ITenantPublicationEvidenc
         var lockKey = $"publication_evidence:{tenantId:D}:{revisionId:D}";
         await _db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", cancellationToken);
-        var state = await _db.TenantPublicationRevisions.AsNoTracking()
-            .Where(x => x.TenantId == tenantId && x.Id == revisionId).Select(x => x.State).SingleOrDefaultAsync(cancellationToken);
+        // Share-lock the revision row before reading its state: a concurrent Submit (which updates the row) then waits for
+        // this transaction, so the Draft check below cannot go stale before the guard trigger runs at insert time.
+        var state = (await _db.Database.SqlQuery<string>(
+            $"SELECT state AS \"Value\" FROM tenant_publication_revisions WHERE tenant_id = {tenantId} AND id = {revisionId} FOR SHARE")
+            .ToListAsync(cancellationToken)).SingleOrDefault();
         if (state is null) return new(PublicationEvidenceAddOutcome.NotFound, null);
 
         var existing = await _db.TenantPublicationRevisionEvidence.AsNoTracking().SingleOrDefaultAsync(
