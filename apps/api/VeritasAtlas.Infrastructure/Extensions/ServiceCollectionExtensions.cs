@@ -94,6 +94,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ITenantPublicationReviewerAssignmentStore, EfTenantPublicationReviewerAssignmentStore>();
         services.AddScoped<ITenantPublicationCommentStore, EfTenantPublicationCommentStore>();
         services.AddScoped<ITenantPublicationDisputeStore, EfTenantPublicationDisputeStore>();
+        services.AddScoped<ITenantPublicationEvidenceStore>(sp => new EfTenantPublicationEvidenceStore(
+            sp.GetRequiredService<VeritasAtlasDbContext>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<ITenantPublicationDecisionStore, EfTenantPublicationDecisionStore>();
         services.AddScoped<ITenantQualitySummaryStore, EfTenantQualitySummaryStore>();
         services.AddScoped<IUnsupportedClaimRateService, EfUnsupportedClaimRateService>();
