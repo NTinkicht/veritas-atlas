@@ -22,11 +22,13 @@ public sealed class EfTenantPublicationRevisionStore : ITenantPublicationRevisio
     private static readonly JsonSerializerOptions FactsJson = new(JsonSerializerDefaults.Web);
     private readonly VeritasAtlasDbContext _db;
     private readonly TimeProvider _time;
+    private readonly IPublicationEvidenceRevalidator _evidence;
 
-    public EfTenantPublicationRevisionStore(VeritasAtlasDbContext db, TimeProvider time)
+    public EfTenantPublicationRevisionStore(VeritasAtlasDbContext db, TimeProvider time, IPublicationEvidenceRevalidator evidence)
     {
         _db = db;
         _time = time;
+        _evidence = evidence;
     }
 
     public async Task<TenantPublicationRevisionModel> CreateDraftAsync(
@@ -118,6 +120,22 @@ public sealed class EfTenantPublicationRevisionStore : ITenantPublicationRevisio
         if (!decision.Allowed)
         {
             return Denied(decision.DenialCode!, row);
+        }
+
+        // VER-P0-16 gap 2 (#513): a legal Approve/Publish is additionally refused, before any write, unless the evidence bound to
+        // the revision revalidates now (tenant-scoped, server clock). Publish of a freshness-required revision needs current evidence.
+        if (action is LifecycleAction.Approve or LifecycleAction.Publish)
+        {
+            var standing = await _evidence.RevalidateAsync(tenantId, revisionId, cancellationToken);
+            if (standing == PublicationEvidenceStanding.Invalid)
+            {
+                return Denied(PublicationEvidenceDenials.EvidenceInvalid, row);
+            }
+
+            if (action == LifecycleAction.Publish && row.FreshnessRequired && standing != PublicationEvidenceStanding.Current)
+            {
+                return Denied(PublicationEvidenceDenials.EvidenceNotCurrent, row);
+            }
         }
 
         var next = decision.NewState!.Value;

@@ -23,7 +23,7 @@ public sealed class TenantPublicationRevisionStoreTests
     {
         await using var db = new VeritasAtlasDbContext(new DbContextOptionsBuilder<VeritasAtlasDbContext>()
             .UseNpgsql("Host=127.0.0.1;Port=1;Database=unreachable;Timeout=1").Options);
-        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System);
+        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator());
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => store.CreateDraftAsync(Guid.Empty, "a", "d", true, default));
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => store.CreateDraftAsync(TenantA, " ", "d", true, default));
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => store.CreateDraftAsync(TenantA, "a", "", true, default));
@@ -36,7 +36,7 @@ public sealed class TenantPublicationRevisionStoreTests
     public async Task FullLifecycleIsVersionedAuditedAndBoundToTheApprovedDigest()
     {
         await using var db = await FreshAsync();
-        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System);
+        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator());
         var rev = (await store.CreateDraftAsync(TenantA, "author", "sha256:aaa", true, default)).Id;
 
         var submit = await store.TransitionAsync(TenantA, rev, "author", LifecycleRole.Analyst, LifecycleAction.Submit, 0, "op1", default);
@@ -65,7 +65,7 @@ public sealed class TenantPublicationRevisionStoreTests
     public async Task DeniedAttemptsLeaveStateAndAuditUnchanged()
     {
         await using var db = await FreshAsync();
-        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System);
+        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator());
         var rev = (await store.CreateDraftAsync(TenantA, "author", "sha256:aaa", false, default)).Id;
         await store.TransitionAsync(TenantA, rev, "author", LifecycleRole.Analyst, LifecycleAction.Submit, 0, "op1", default);
 
@@ -98,7 +98,7 @@ public sealed class TenantPublicationRevisionStoreTests
     public async Task ReplayIsIdempotentOnlyForTheSameActorAndRole()
     {
         await using var db = await FreshAsync();
-        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System);
+        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator());
         var rev = (await store.CreateDraftAsync(TenantA, "author", "sha256:aaa", true, default)).Id;
         await store.TransitionAsync(TenantA, rev, "author", LifecycleRole.Analyst, LifecycleAction.Submit, 0, "op1", default);
 
@@ -116,7 +116,7 @@ public sealed class TenantPublicationRevisionStoreTests
     public async Task OtherTenantsRevisionIsIndistinguishableFromUnknown()
     {
         await using var db = await FreshAsync();
-        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System);
+        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator());
         var rev = (await store.CreateDraftAsync(TenantA, "author", "sha256:aaa", true, default)).Id;
 
         Assert.IsNull(await store.GetAsync(TenantB, rev, default));
@@ -138,13 +138,13 @@ public sealed class TenantPublicationRevisionStoreTests
         Guid rev;
         await using (var db = new VeritasAtlasDbContext(Options(cs!)))
         {
-            rev = (await new EfTenantPublicationRevisionStore(db, TimeProvider.System).CreateDraftAsync(TenantA, "author", "sha256:aaa", true, default)).Id;
+            rev = (await new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator()).CreateDraftAsync(TenantA, "author", "sha256:aaa", true, default)).Id;
         }
 
         var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(async i =>
         {
             await using var db = new VeritasAtlasDbContext(Options(cs!));
-            return await new EfTenantPublicationRevisionStore(db, TimeProvider.System).TransitionAsync(
+            return await new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator()).TransitionAsync(
                 TenantA, rev, "author", LifecycleRole.Analyst, LifecycleAction.Submit, 0, "race-" + i, default);
         }));
 
@@ -153,14 +153,14 @@ public sealed class TenantPublicationRevisionStoreTests
             .All(r => r.Outcome is PublicationTransitionOutcome.ConcurrentUpdate or PublicationTransitionOutcome.Denied));
         await using var check = new VeritasAtlasDbContext(Options(cs!));
         Assert.AreEqual(1, await check.TenantPublicationTransitions.CountAsync(x => x.RevisionId == rev));
-        Assert.AreEqual(1, (await new EfTenantPublicationRevisionStore(check, TimeProvider.System).GetAsync(TenantA, rev, default))!.Version);
+        Assert.AreEqual(1, (await new EfTenantPublicationRevisionStore(check, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator()).GetAsync(TenantA, rev, default))!.Version);
     }
 
     [TestMethod]
     public async Task DatabaseRefusesBypassOfTheStore()
     {
         await using var db = await FreshAsync();
-        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System);
+        var store = new EfTenantPublicationRevisionStore(db, TimeProvider.System, new AlwaysCurrentEvidenceRevalidator());
         var rev = (await store.CreateDraftAsync(TenantA, "author", "sha256:aaa", true, default)).Id;
         await store.TransitionAsync(TenantA, rev, "author", LifecycleRole.Analyst, LifecycleAction.Submit, 0, "op1", default);
 

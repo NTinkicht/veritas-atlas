@@ -127,6 +127,8 @@ public sealed partial class TenantPublicationRevisionsController : ControllerBas
                 "concurrent_update", "The revision changed concurrently; read it again and retry.")),
             PublicationTransitionOutcome.Denied => result.DenialCode is GuardDenials.StaleVersion
                 or GuardDenials.OperationConflict
+                or PublicationEvidenceDenials.EvidenceInvalid
+                or PublicationEvidenceDenials.EvidenceNotCurrent
                     ? Conflict(new TenantSourceError(result.DenialCode, "The request conflicts with the current revision."))
                     : Forbidden(result.DenialCode ?? "denied", "The transition is not permitted."),
             _ => Ok(new TransitionResponse(

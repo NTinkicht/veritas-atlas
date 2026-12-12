@@ -80,7 +80,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ITenantRetrievalCheckpointStore, EfTenantRetrievalCheckpointStore>();
         services.AddScoped<ITenantPublicationRevisionStore>(sp => new EfTenantPublicationRevisionStore(
             sp.GetRequiredService<VeritasAtlasDbContext>(),
-            sp.GetService<TimeProvider>() ?? TimeProvider.System));
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetRequiredService<IPublicationEvidenceRevalidator>()));
         services.AddScoped<IPublicationEvidenceRevalidator, EfPublicationEvidenceRevalidator>();
         services.AddScoped<IPublicPublicationReader>(sp => new EfPublicPublicationReader(
             sp.GetRequiredService<VeritasAtlasDbContext>(),

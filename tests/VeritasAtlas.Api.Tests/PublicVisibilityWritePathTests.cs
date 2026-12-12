@@ -538,6 +538,11 @@ public sealed class PublicVisibilityWritePathTests
                 // These suites pin the stored-facts gate; serve-time evidence revalidation (#511) has its own suite.
                 services.AddScoped<VeritasAtlas.Application.Interfaces.IPublicationEvidenceRevalidator>(sp =>
                     new StoredFactsEvidenceRevalidator(sp.GetRequiredService<VeritasAtlas.Infrastructure.Persistence.VeritasAtlasDbContext>()));
+                // Lifecycle transitions are not under test here: Approve/Publish see current evidence (#513 has its own suite).
+                services.AddScoped<VeritasAtlas.Application.Interfaces.ITenantPublicationRevisionStore>(sp =>
+                    new VeritasAtlas.Infrastructure.Services.EfTenantPublicationRevisionStore(
+                        sp.GetRequiredService<VeritasAtlas.Infrastructure.Persistence.VeritasAtlasDbContext>(),
+                        sp.GetService<TimeProvider>() ?? TimeProvider.System, new AlwaysCurrentEvidenceRevalidator()));
                 if (store is not null) services.AddSingleton(store);
             });
         }

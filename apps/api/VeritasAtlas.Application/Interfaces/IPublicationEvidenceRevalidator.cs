@@ -25,3 +25,16 @@ public interface IPublicationEvidenceRevalidator
 {
     Task<PublicationEvidenceStanding> RevalidateAsync(Guid tenantId, Guid revisionId, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// VER-P0-16 gap 2 (#513): stable refusal codes of the Approve and Publish transitions when the evidence bound to the revision
+/// does not revalidate. The refusal changes no state and writes no transition row.
+/// </summary>
+public static class PublicationEvidenceDenials
+{
+    /// <summary>At least one bound evidence reference failed revalidation on the server clock (Approve and Publish).</summary>
+    public const string EvidenceInvalid = "evidence_invalid";
+
+    /// <summary>A freshness-required revision has no bound evidence or its evidence is not current (Publish).</summary>
+    public const string EvidenceNotCurrent = "evidence_not_current";
+}
