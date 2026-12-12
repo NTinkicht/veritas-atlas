@@ -21,7 +21,7 @@ Production code: `apps/api/VeritasAtlas.Domain/Provenance/ConfidenceLabeler.cs` 
 
 ## Residual gaps
 
-1. The legacy `ConfidenceService` (`apps/api/VeritasAtlas.Infrastructure/Services/ConfidenceService.cs`) writes a hard-coded 0.75 / High `ConfidenceScore` row. It is registered in DI but no controller or other code calls it, so no user-visible path emits it. It is falsely precise and should be deleted or replaced. Removal touches the DI root (`ServiceCollectionExtensions.cs`) and is deliberately not done in this verification change; it needs its own follow-up.
+1. Resolved by #502: the legacy `ConfidenceService` / `IConfidenceService` (hard-coded 0.75 / High, registered in DI but never called) were deleted and `LegacyConfidenceServiceRemovedTests.cs` keeps any `*ConfidenceService` type out of the application and infrastructure layers. The unused `ConfidenceScore` entity/table remains; dropping it needs a forward migration and is not done here.
 2. The labeler takes caller-supplied counts. Deriving those counts from stored evidence, contradiction graph and freshness gate (and persisting labels) belongs to VER-P0-15 (answer/report composition) and VER-P0-17 (UI).
 3. Band thresholds (one versus two independent sources) are a documented deterministic policy, not a calibrated probability; no calibration claim is made.
 4. This record verifies VER-P0-14 only; no other row is claimed.
