@@ -154,6 +154,26 @@ public sealed class PublicationEvidenceRevalidationTests
         Assert.AreEqual("current", (await Reader(db, Fresh).GetAsync(unlabelled, CancellationToken.None))?.FreshnessLabel);
     }
 
+    [TestMethod]
+    public async Task AStoredCurrentFactWithoutBoundEvidenceIsNeverServedAsCurrent()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var ev = await SeedAsync(db, TenantA, "r1", "alpha");
+        // #517: freshness not required, stored evidence_currency = Current, nothing bound.
+        var bareUnlabelled = await PublishedAsync(db, TenantA, freshnessRequired: false, historicalLabel: false);
+        var bareLabelled = await PublishedAsync(db, TenantA, freshnessRequired: false, historicalLabel: true);
+        var bound = await PublishedAsync(db, TenantA, freshnessRequired: false, historicalLabel: false, (ev, false, false, false));
+
+        // Positive control: the same shape with bound current evidence is served as current.
+        Assert.AreEqual("current", (await Reader(db, Fresh).GetAsync(bound, CancellationToken.None))?.FreshnessLabel);
+        Assert.IsNull(await Reader(db, Fresh).GetAsync(bareUnlabelled, CancellationToken.None));
+        var historical = await Reader(db, Fresh).GetAsync(bareLabelled, CancellationToken.None);
+        Assert.IsNotNull(historical);
+        Assert.AreEqual("historical", historical.FreshnessLabel);
+    }
+
     private static async Task<Guid> PublishedAsync(
         VeritasAtlasDbContext db, Guid tenant, bool freshnessRequired, bool historicalLabel,
         params (string Ref, bool FreshnessRequired, bool HistoricalAllowed, bool HistoricalContext)[] evidence)
