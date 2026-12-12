@@ -392,6 +392,58 @@ public sealed class PublicPublicationReaderEndpointTests
         Assert.AreNotEqual(HttpStatusCode.OK, notAGuid.StatusCode);
     }
 
+    /// <summary>
+    /// #508 (VER-P0-16 residual gap 3): the same PUBLISHED revision, with no database change, is readable one microsecond
+    /// before <c>expires_at_utc</c> and becomes indistinguishable from an unknown id exactly at and after it, because the
+    /// reader evaluates expiry against the injected clock at each serve. The first read is the positive control.
+    /// </summary>
+    [TestMethod]
+    public async Task ThePublishedRevisionDisappearsWhenTheClockCrossesItsExpiry_WithoutAnyDatabaseChange()
+    {
+        var connection = Database();
+        if (connection is null) return;
+        await ResetAsync(connection);
+        var start = DateTimeOffset.UtcNow;
+        var clock = new MutableTime(new DateTimeOffset(start.Year, start.Month, start.Day, start.Hour, start.Minute, start.Second, TimeSpan.Zero));
+        var expiresAt = clock.Now.AddHours(1);
+        using var factory = new ApiFactory(connection, clock);
+        using var client = factory.CreateClient();
+
+        var id = await Drive(client, connection, "Published",
+            new Facts(Expires: $"TIMESTAMPTZ '{expiresAt:yyyy-MM-dd HH:mm:ss}+00'"));
+        using var unknown = await client.GetAsync($"{Public}/{Guid.NewGuid()}");
+        Assert.AreEqual(HttpStatusCode.NotFound, unknown.StatusCode);
+        var unknownBody = await unknown.Content.ReadAsStringAsync();
+
+        using (var before = await client.GetAsync($"{Public}/{id}"))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, before.StatusCode, "positive control: readable before expiry");
+            AssertHardenedHeaders(before, "before expiry");
+        }
+
+        clock.Now = expiresAt.AddTicks(-10); // one microsecond before the boundary
+        using (var justBefore = await client.GetAsync($"{Public}/{id}"))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, justBefore.StatusCode, "still readable one microsecond before expiry");
+        }
+
+        foreach (var (label, now) in new[] { ("at expiry", expiresAt), ("after expiry", expiresAt.AddDays(1)) })
+        {
+            clock.Now = now;
+            using var hidden = await client.GetAsync($"{Public}/{id}");
+            Assert.AreEqual(HttpStatusCode.NotFound, hidden.StatusCode, label);
+            Assert.AreEqual(unknownBody, await hidden.Content.ReadAsStringAsync(), $"{label}: body must equal an unknown id");
+            AssertHardenedHeaders(hidden, label);
+        }
+    }
+
+    private sealed class MutableTime(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     /// <summary>Creates a permitted revision, drives it to <paramref name="state"/> through the API, then sets the facts.</summary>
     private static async Task<Guid> Drive(HttpClient client, string connection, string state, Facts? facts)
     {
@@ -507,7 +559,7 @@ public sealed class PublicPublicationReaderEndpointTests
                 new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningSecret)), SecurityAlgorithms.HmacSha256)));
     }
 
-    private sealed class ApiFactory(string connectionString) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(string connectionString, TimeProvider? time = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -517,7 +569,10 @@ public sealed class PublicPublicationReaderEndpointTests
             builder.UseSetting("Auth:Bootstrap:Password", "synthetic-bootstrap-password-not-real-0005");
             builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);
             builder.ConfigureTestServices(services =>
-                services.AddSingleton<IAccessTokenRevocationStore>(new InMemoryAccessTokenRevocationStore()));
+            {
+                services.AddSingleton<IAccessTokenRevocationStore>(new InMemoryAccessTokenRevocationStore());
+                if (time is not null) services.AddSingleton(time);
+            });
         }
     }
 }
