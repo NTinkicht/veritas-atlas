@@ -65,6 +65,15 @@ public sealed class ClaimRelationGraphTests
     }
 
     [TestMethod]
+    public void ValuePresentVersusValueAbsent_MarksBothUnresolved_NeverConflicted()
+    {
+        var g = ClaimRelationGraphBuilder.Build([C("a", "5", asOf: D1), C("b", null!, asOf: D1)]);
+        Assert.AreEqual(ClaimRelationReasons.ValueShapeMismatch, g.Edges.Single().Reason);
+        Assert.AreEqual(ClaimGraphStatus.Unresolved, S(g, "a"));
+        Assert.AreEqual(ClaimGraphStatus.Unresolved, S(g, "b"));
+    }
+
+    [TestMethod]
     public void Conflicted_TakesPrecedenceOverUnresolvedAndSuperseded()
     {
         var g = ClaimRelationGraphBuilder.Build([
