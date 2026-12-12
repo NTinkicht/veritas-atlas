@@ -571,6 +571,9 @@ public sealed class PublicPublicationReaderEndpointTests
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IAccessTokenRevocationStore>(new InMemoryAccessTokenRevocationStore());
+                // These suites pin the stored-facts gate; serve-time evidence revalidation (#511) has its own suite.
+                services.AddScoped<VeritasAtlas.Application.Interfaces.IPublicationEvidenceRevalidator>(sp =>
+                    new StoredFactsEvidenceRevalidator(sp.GetRequiredService<VeritasAtlas.Infrastructure.Persistence.VeritasAtlasDbContext>()));
                 if (time is not null) services.AddSingleton(time);
             });
         }

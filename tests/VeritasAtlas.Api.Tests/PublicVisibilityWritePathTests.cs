@@ -535,6 +535,9 @@ public sealed class PublicVisibilityWritePathTests
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IAccessTokenRevocationStore>(new InMemoryAccessTokenRevocationStore());
+                // These suites pin the stored-facts gate; serve-time evidence revalidation (#511) has its own suite.
+                services.AddScoped<VeritasAtlas.Application.Interfaces.IPublicationEvidenceRevalidator>(sp =>
+                    new StoredFactsEvidenceRevalidator(sp.GetRequiredService<VeritasAtlas.Infrastructure.Persistence.VeritasAtlasDbContext>()));
                 if (store is not null) services.AddSingleton(store);
             });
         }
