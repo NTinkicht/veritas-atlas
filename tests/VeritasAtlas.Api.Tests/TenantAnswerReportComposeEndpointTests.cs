@@ -285,6 +285,40 @@ public sealed class TenantAnswerReportComposeEndpointTests
     }
 
     [TestMethod]
+    public async Task RepeatedDraftExportIsByteIdenticalAndAChangedClaimChangesTheDigest()
+    {
+        // VER-P1-05 gap 4: the draft export must be reproducible across calls, not only self-consistent.
+        var stub = new StubValidator();
+        using var factory = new ApiFactory(stub);
+        using var client = factory.CreateClient();
+        var bearer = Sign("x", ["analyst"], [TenantA.ToString("D")]);
+        object Body(string currentText) => new
+        {
+            claims = new[] { Claim("h1", [RefStale], current: false, asOf: "2020-01-01", text: "Older rule"), Claim("c1", [RefCurrent], text: currentText) },
+            humanVerification = "verified",
+        };
+
+        async Task<(byte[] Bytes, string Digest)> Export(object body)
+        {
+            using var response = await PostTo(client, ExportPath, bearer, body);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadAsByteArrayAsync(), response.Headers.GetValues("Content-Digest").Single());
+        }
+
+        var first = await Export(Body("Current rule"));
+        var second = await Export(Body("Current rule"));
+        CollectionAssert.AreEqual(first.Bytes, second.Bytes, "the same request must export the same bytes");
+        Assert.AreEqual(first.Digest, second.Digest);
+        Assert.AreEqual($"sha-256=:{Convert.ToBase64String(SHA256.HashData(second.Bytes))}:", second.Digest);
+
+        // Negative control: the comparison is sensitive, a one-word change in a claim changes bytes and digest.
+        var changed = await Export(Body("Current rule amended"));
+        CollectionAssert.AreNotEqual(first.Bytes, changed.Bytes);
+        Assert.AreNotEqual(first.Digest, changed.Digest);
+        Assert.IsTrue(stub.Calls.All(c => c.Tenant == TenantA), "the tenant is the signed claim, never the body");
+    }
+
+    [TestMethod]
     public async Task ExportOfABlockedAnswerIs409WithCodesOnlyAndNoFile()
     {
         var stub = new StubValidator();
