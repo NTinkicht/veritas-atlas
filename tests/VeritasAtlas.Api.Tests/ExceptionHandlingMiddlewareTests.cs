@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Http;
+﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -55,6 +55,55 @@ public sealed class ExceptionHandlingMiddlewareTests
         Assert.IsFalse(body.Contains("hunter2") || body.Contains("db.internal"));
         Assert.IsTrue(body.Contains(ExceptionHandlingMiddleware.ServiceUnavailableDetail));
         Assert.IsTrue(body.Contains(context.Response.Headers[CorrelationIdMiddleware.HeaderName].ToString()));
+    }
+
+    [TestMethod]
+    public async Task DependencyOutageIs503WithRetryAfterAndNoLeak()
+    {
+        var failure = new DependencyUnavailableException(
+            "Freshness provider https://provider.internal:8443/?key=hunter2 timed out",
+            new HttpRequestException("connection refused"));
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        var pipeline = new CorrelationIdMiddleware(c => new ExceptionHandlingMiddleware(_ => throw failure).Invoke(c));
+        await pipeline.Invoke(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+
+        Assert.AreEqual(503, context.Response.StatusCode);
+        Assert.AreEqual(ExceptionHandlingMiddleware.RetryAfterSeconds.ToString(), context.Response.Headers.RetryAfter.ToString());
+        Assert.AreEqual("application/problem+json", context.Response.ContentType);
+        Assert.IsFalse(body.Contains("hunter2") || body.Contains("provider.internal") || body.Contains("connection refused"));
+        Assert.IsTrue(body.Contains(ExceptionHandlingMiddleware.ServiceUnavailableDetail));
+        Assert.IsTrue(body.Contains(context.Response.Headers[CorrelationIdMiddleware.HeaderName].ToString()));
+    }
+
+    [TestMethod]
+    public async Task UnclassifiedFailureWithDependencyLikeTextStays500WithoutRetryAfter()
+    {
+        // Positive control: only the typed exception is retryable; an ordinary failure, even one
+        // whose message mentions an unavailable dependency, keeps the generic 500.
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        var pipeline = new CorrelationIdMiddleware(c => new ExceptionHandlingMiddleware(
+            _ => throw new HttpRequestException("dependency unavailable: provider.internal")).Invoke(c));
+        await pipeline.Invoke(context);
+
+        Assert.AreEqual(500, context.Response.StatusCode);
+        Assert.AreEqual(string.Empty, context.Response.Headers.RetryAfter.ToString());
+    }
+
+    [TestMethod]
+    public async Task DependencyOutageAfterResponseStartedPropagatesAndWritesNoBody()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        context.Features.Set<IHttpResponseFeature>(new StartedResponseFeature { Body = context.Response.Body });
+        var middleware = new ExceptionHandlingMiddleware(_ => throw new DependencyUnavailableException("provider.internal down"));
+
+        await Assert.ThrowsExactlyAsync<DependencyUnavailableException>(() => middleware.Invoke(context));
+
+        Assert.AreEqual(0, context.Response.Body.Length);
     }
 
     [TestMethod]
