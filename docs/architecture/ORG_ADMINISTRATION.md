@@ -70,7 +70,7 @@ non-admin members can complete onboarding; they still derive the tenant from sto
 | Invite member (subject, role) | admin; role must be one of the five; cannot invite an existing active subject; token stored hashed with expiry <= 7 days | `member_invited` |
 | Revoke invitation | admin; only `Pending` | `invitation_revoked` |
 | Accept invitation | the invitee, authenticated, token matches hash, not expired, single use; tenant from the invitation, never from the request | `member_activated` |
-| Change role | admin; one role only; refuse demoting or deactivating the last active admin (`last_admin`); an admin cannot change its own role | `member_role_changed` |
+| Change role | admin; one role only; refuse demoting or deactivating the last active admin (`last_admin`); an admin cannot change its own role; a role change revokes the member's outstanding tokens, and authorization resolves the current persisted membership role on every request (token role claims are never trusted alone), so a stale admin token and a re-login both yield the persisted role | `member_role_changed` |
 | Deactivate / reactivate | admin; deactivation revokes the member's outstanding tokens; refuse last admin | `member_deactivated`, `member_reactivated` |
 | Publish usage policy version | admin; strictly increasing version; limits may only tighten global caps | `usage_policy_published` |
 | Record policy acceptance | the member themself, current version only | `usage_policy_accepted` |
@@ -113,6 +113,7 @@ Every case is asserted with the refusal reason, against real PostgreSQL where it
 5. Idempotency and conflicts: replay with same operation id is a no-op, different body is 409,
    no duplicate audit events.
 6. Moderation never alters or deletes the original row and never exposes content to the public reader.
+7a. Demote-then-call: after an admin is demoted, the same bearer and a freshly issued token are both refused (403 with the role reason) on an admin route, with a positive control before the demotion.
 7. Suspension refuses writes with `organization_suspended` and still permits reads and export; a suspend-then-resume test proves the admin resume operation succeeds while suspended and writes work again afterwards.
 8. Export: excludes secrets and foreign tenants, is bounded and byte-reproducible; refused for non-admin.
 9. Audit: one event per effective write, none for refused or replayed calls, no tokens or bodies in events.
