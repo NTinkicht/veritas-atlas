@@ -206,6 +206,61 @@ public sealed class PublicPublicationReaderEndpointTests
     }
 
     [TestMethod]
+    public async Task RepeatedExportsAreByteIdenticalAndTheReimportedJsonReproducesTheHtmlCitations()
+    {
+        var connection = Database();
+        if (connection is null) return;
+        await ResetAsync(connection);
+        using var factory = new ApiFactory(connection);
+        using var client = factory.CreateClient();
+
+        var id = await Drive(client, connection, "Published", new Facts());
+        var jsonBodies = new List<byte[]>();
+        var htmlBodies = new List<byte[]>();
+        var jsonDigests = new List<string>();
+        var htmlDigests = new List<string>();
+        for (var i = 0; i < 3; i++)
+        {
+            using var j = await client.GetAsync($"{Public}/{id}/export");
+            Assert.AreEqual(HttpStatusCode.OK, j.StatusCode);
+            jsonBodies.Add(await j.Content.ReadAsByteArrayAsync());
+            jsonDigests.Add(string.Join(",", j.Headers.GetValues("Content-Digest")));
+            using var h = await client.GetAsync($"{Public}/{id}/export.html");
+            Assert.AreEqual(HttpStatusCode.OK, h.StatusCode);
+            htmlBodies.Add(await h.Content.ReadAsByteArrayAsync());
+            htmlDigests.Add(string.Join(",", h.Headers.GetValues("Content-Digest")));
+        }
+
+        // Reproducibility: repeated exports of one revision are byte-identical with a stable digest.
+        for (var i = 1; i < 3; i++)
+        {
+            CollectionAssert.AreEqual(jsonBodies[0], jsonBodies[i], $"json export {i}");
+            CollectionAssert.AreEqual(htmlBodies[0], htmlBodies[i], $"html export {i}");
+            Assert.AreEqual(jsonDigests[0], jsonDigests[i], $"json digest {i}");
+            Assert.AreEqual(htmlDigests[0], htmlDigests[i], $"html digest {i}");
+        }
+
+        // Positive control: the two formats are different documents with different digests.
+        Assert.AreNotEqual(jsonDigests[0], htmlDigests[0]);
+
+        // Re-import: parse the exported JSON and check every citation it carries appears in the HTML rendering.
+        var imported = JsonDocument.Parse(jsonBodies[0]).RootElement;
+        Assert.AreEqual("veritas-atlas.publication-export/v1", imported.GetProperty("format").GetString());
+        var html = System.Net.WebUtility.HtmlDecode(Encoding.UTF8.GetString(htmlBodies[0]));
+        var citations = imported.GetProperty("citations");
+        Assert.IsTrue(citations.GetArrayLength() > 0, "export carries at least one citation");
+        foreach (var citation in citations.EnumerateArray())
+        {
+            foreach (var field in new[] { "title", "quote", "sourceName", "sourceUri" })
+            {
+                var value = citation.GetProperty(field).GetString();
+                Assert.IsFalse(string.IsNullOrEmpty(value), field);
+                StringAssert.Contains(html, value!, $"html lacks citation {field}");
+            }
+        }
+    }
+
+    [TestMethod]
     public async Task ExportOfAnyHiddenRevisionIsByteIdenticalToAnUnknownIdAndWithdrawalClosesIt()
     {
         var connection = Database();
