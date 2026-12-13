@@ -113,7 +113,7 @@ Every case is asserted with the refusal reason, against real PostgreSQL where it
 5. Idempotency and conflicts: replay with same operation id is a no-op, different body is 409,
    no duplicate audit events.
 6. Moderation never alters or deletes the original row and never exposes content to the public reader.
-7a. Demote-then-call: after an admin is demoted, the same bearer and a freshly issued token are both refused (403 with the role reason) on an admin route, with a positive control before the demotion.
+7a. Demote-then-call: after an admin is demoted, the revoked bearer is refused with 401 (token revocation fails authentication, as in the logout revocation tests) and a freshly issued token whose persisted role is no longer admin is refused with 403 and the role reason on an admin route, with a positive control before the demotion.
 7. Suspension refuses writes with `organization_suspended` and still permits reads and export; a suspend-then-resume test proves the admin resume operation succeeds while suspended and writes work again afterwards.
 8. Export: excludes secrets and foreign tenants, is bounded and byte-reproducible; refused for non-admin.
 9. Audit: one event per effective write, none for refused or replayed calls, no tokens or bodies in events.
