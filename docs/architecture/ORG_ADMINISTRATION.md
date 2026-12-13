@@ -59,7 +59,10 @@ Forward-only migrations, split across slices (section 9).
 ## 4. Operations and authorization
 
 All routes sit under `api/v1/tenant-admin/` (new prefix, admin only, 403 for every other known
-role and for `intruder`, pinned in the matrix).
+role and for `intruder`, pinned in the matrix), except two member-scoped operations that live under
+`api/v1/tenant-member/`: accepting an invitation and recording policy acceptance. These are
+authorized by the rules in the table (invitee or the member themself), never by the admin role, so
+non-admin members can complete onboarding; they still derive the tenant from stored state only.
 
 | Operation | Rule | Audit event |
 |---|---|---|
@@ -72,7 +75,7 @@ role and for `intruder`, pinned in the matrix).
 | Publish usage policy version | admin; strictly increasing version; limits may only tighten global caps | `usage_policy_published` |
 | Record policy acceptance | the member themself, current version only | `usage_policy_accepted` |
 | Moderate content | admin; reason code from a closed list; append-only; original preserved | `content_moderated`, `content_restored` |
-| Suspend organization | admin; reads continue, all writes refused with a stable reason (`organization_suspended`) | `organization_suspended`, `organization_resumed` |
+| Suspend organization | admin; reads continue, all writes refused with a stable reason (`organization_suspended`), except resume; resume is an admin operation exempt from the suspension gate and is the only write an admin can perform while suspended | `organization_suspended`, `organization_resumed` |
 
 ## 5. Onboarding
 
@@ -99,7 +102,7 @@ layer, fail closed when the member row is missing or not `Active`).
 
 Every case is asserted with the refusal reason, against real PostgreSQL where it touches stored state:
 
-1. Every non-admin role and `intruder` is refused on every `tenant-admin` route, and the store is
+1. Every non-admin role and `intruder` is refused on every `tenant-admin` route (the two `tenant-member` operations are covered by tests 3 and by an onboarding test that a non-admin invitee completes accept and policy acceptance), and the store is
    never reached (positive control for admin in each suite).
 2. Tenant tampering: tenant id in path, query or body is ignored or refused; foreign member id
    answers the same 404 as an unknown id.
@@ -110,7 +113,7 @@ Every case is asserted with the refusal reason, against real PostgreSQL where it
 5. Idempotency and conflicts: replay with same operation id is a no-op, different body is 409,
    no duplicate audit events.
 6. Moderation never alters or deletes the original row and never exposes content to the public reader.
-7. Suspension refuses writes with `organization_suspended` and still permits reads and export.
+7. Suspension refuses writes with `organization_suspended` and still permits reads and export; a suspend-then-resume test proves the admin resume operation succeeds while suspended and writes work again afterwards.
 8. Export: excludes secrets and foreign tenants, is bounded and byte-reproducible; refused for non-admin.
 9. Audit: one event per effective write, none for refused or replayed calls, no tokens or bodies in events.
 10. Deactivated member's existing token stops working (revocation list), verified end to end.
