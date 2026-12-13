@@ -45,12 +45,58 @@ BEGIN
   RAISE EXCEPTION 'tenant_raw_retrievals rows are immutable' USING ERRCODE = '55000';
 END;
 $$;");
+
+            // Serialise with the purge (a FOR UPDATE holder): a retention append or a parse run must take a shared
+            // lock on the retrieval row, so it either commits before the purge reads its facts or waits for the
+            // purge and then sees the outcome. Without this a hold or a parse run could commit after the gate read.
+            migrationBuilder.Sql(@"CREATE OR REPLACE FUNCTION tenant_raw_retrieval_retention_records_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  prev_version integer;
+  prev_until timestamptz;
+BEGIN
+  PERFORM 1 FROM tenant_raw_retrievals r
+  WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.raw_retrieval_id FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'a retention record requires a raw retrieval of the same tenant' USING ERRCODE = '23514';
+  END IF;
+  SELECT e.version, e.retain_until_utc INTO prev_version, prev_until
+  FROM tenant_raw_retrieval_retention_records e
+  WHERE e.tenant_id = NEW.tenant_id AND e.raw_retrieval_id = NEW.raw_retrieval_id
+  ORDER BY e.version DESC LIMIT 1;
+  IF NEW.version IS DISTINCT FROM COALESCE(prev_version, 0) + 1 THEN
+    RAISE EXCEPTION 'retention record versions must be gapless' USING ERRCODE = '23514';
+  END IF;
+  IF prev_until IS NOT NULL AND (NEW.retain_until_utc IS NULL OR NEW.retain_until_utc < prev_until) THEN
+    RAISE EXCEPTION 'a retention window may only move later' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;");
+            migrationBuilder.Sql(@"CREATE FUNCTION tenant_parse_runs_retrieval_not_purged() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  purged timestamptz;
+BEGIN
+  SELECT r.purged_at_utc INTO purged FROM tenant_raw_retrievals r
+  WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.raw_retrieval_id FOR SHARE;
+  IF purged IS NOT NULL THEN
+    RAISE EXCEPTION 'a parse run cannot reference a purged raw retrieval' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;");
+            migrationBuilder.Sql(@"CREATE TRIGGER tr_tenant_parse_runs_retrieval_not_purged
+BEFORE INSERT ON tenant_parse_runs
+FOR EACH ROW EXECUTE FUNCTION tenant_parse_runs_retrieval_not_purged();");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             // Forward-only by design (no down migrations); purged rows cannot be restored.
+            migrationBuilder.Sql("DROP TRIGGER IF EXISTS tr_tenant_parse_runs_retrieval_not_purged ON tenant_parse_runs;");
+            migrationBuilder.Sql("DROP FUNCTION IF EXISTS tenant_parse_runs_retrieval_not_purged();");
             migrationBuilder.Sql(@"CREATE OR REPLACE FUNCTION tenant_raw_retrievals_immutable() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

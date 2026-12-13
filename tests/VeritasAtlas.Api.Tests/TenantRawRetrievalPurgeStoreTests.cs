@@ -175,6 +175,82 @@ public sealed class TenantRawRetrievalPurgeStoreTests
         Assert.IsNotNull((await ReadAsync(cs, other)).Bytes);
     }
 
+    [TestMethod]
+    public async Task ParseRunsAndRetentionAppendsSerialiseWithAPurgeInFlight()
+    {
+        if (Database() is not { } cs) return;
+        await ResetAsync(cs);
+        await using var db = new VeritasAtlasDbContext(Options(cs));
+        var purged = await SeedAsync(db, TenantA, "p", attest: true, window: Elapsed);
+        var held = await SeedAsync(db, TenantA, "h", attest: true, window: Elapsed);
+
+        string ParseSql(Guid id) =>
+            "INSERT INTO tenant_parse_runs (tenant_id, id, raw_retrieval_id, run_key, parser_name, parser_version, outcome, failure_class, started_at_utc, created_at_utc) " +
+            $"VALUES ('{TenantA}', '{Guid.NewGuid()}', '{id}', 'k-{Guid.NewGuid():N}', 'uk-legislation', '1', 'failed', 'malformed', now(), now())";
+
+        async Task<NpgsqlConnection> OpenAsync()
+        {
+            var c = new NpgsqlConnection(cs);
+            await c.OpenAsync();
+            return c;
+        }
+
+        static async Task<string?> Exec(NpgsqlConnection c, string sql)
+        {
+            try
+            {
+                await using var cmd = new NpgsqlCommand(sql, c);
+                await cmd.ExecuteNonQueryAsync();
+                return null;
+            }
+            catch (PostgresException ex)
+            {
+                return ex.SqlState;
+            }
+        }
+
+        // 1. A parse run racing a purge: the insert waits for the purge, then is refused because the bytes are gone.
+        await using (var purger = await OpenAsync())
+        await using (var parser = await OpenAsync())
+        {
+            await using var tx = await purger.BeginTransactionAsync();
+            Assert.IsNull(await Exec(purger, $"SELECT 1 FROM tenant_raw_retrievals WHERE id = '{purged}' FOR UPDATE"));
+            Assert.IsNull(await Exec(purger, $"UPDATE tenant_raw_retrievals SET raw_bytes = NULL, purged_at_utc = now() WHERE id = '{purged}'"));
+            var racing = Exec(parser, ParseSql(purged));
+            await Task.Delay(500);
+            Assert.IsFalse(racing.IsCompleted, "the parse insert waits for the purge transaction");
+            await tx.CommitAsync();
+            Assert.AreEqual("23514", await racing, "refused once the purge won");
+        }
+
+        // 2. Positive control: a parse run against an unpurged retrieval is accepted.
+        await using (var parser = await OpenAsync())
+            Assert.IsNull(await Exec(parser, ParseSql(held)));
+
+        // 3. A retention append racing a purge: the append holds a shared lock until it commits, so the purge
+        // (FOR UPDATE) waits for it and then reads the new hold instead of stale facts.
+        var target = await SeedAsync(db, TenantA, "t", attest: true, window: Elapsed);
+        await using (var appender = await OpenAsync())
+        await using (var purger = await OpenAsync())
+        {
+            await using var tx = await appender.BeginTransactionAsync();
+            Assert.IsNull(await Exec(appender,
+                "INSERT INTO tenant_raw_retrieval_retention_records (tenant_id, raw_retrieval_id, version, actor_subject, created_at_utc, legal_hold, retain_until_utc) " +
+                $"VALUES ('{TenantA}', '{target}', 2, 'synthetic-admin', now(), true, '2020-01-01T00:00:00Z')"));
+            var lockAttempt = Exec(purger, $"SELECT 1 FROM tenant_raw_retrievals WHERE id = '{target}' FOR UPDATE");
+            await Task.Delay(500);
+            Assert.IsFalse(lockAttempt.IsCompleted, "the purge lock waits for the uncommitted retention append");
+            await tx.CommitAsync();
+            Assert.IsNull(await lockAttempt);
+        }
+
+        var store = new EfTenantRawRetrievalPurgeStore(db, TimeProvider.System);
+        var result = await store.PurgeAsync(TenantA, target, "op-hold", Actor, CancellationToken.None);
+        Assert.AreEqual((RawRetrievalPurgeOutcome.Denied, RetentionDenials.LegalHold), (result.Outcome, result.DenialCode),
+            "the committed hold is seen by the gate");
+        Assert.IsNotNull((await ReadAsync(cs, target)).Bytes);
+    }
+
     private sealed record Row(byte[]? Bytes, DateTime? PurgedAt, string Sha, long Length);
 
     private static async Task<Row> ReadAsync(string cs, Guid id)

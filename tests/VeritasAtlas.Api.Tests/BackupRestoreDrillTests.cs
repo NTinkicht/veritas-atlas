@@ -157,6 +157,7 @@ public sealed class BackupRestoreDrillTests
         "tr_tenant_investigations_no_truncate",
         "tr_tenant_parse_runs_append_only",
         "tr_tenant_parse_runs_no_truncate",
+        "tr_tenant_parse_runs_retrieval_not_purged",
         "tr_tenant_publication_comments_append_only",
         "tr_tenant_publication_comments_guard",
         "tr_tenant_publication_comments_no_truncate",
