@@ -285,10 +285,15 @@ public sealed class TenantInvestigationTagTests
         using var over = await Send(client, HttpMethod.Put, Tag(inv, "extra"), alice);
         Assert.AreEqual(HttpStatusCode.Conflict, over.StatusCode);
         StringAssert.Contains(await over.Content.ReadAsStringAsync(), "tag_limit_reached");
-        // An existing tag still replays at the cap, and removing one frees a slot.
-        using var replay = await Send(client, HttpMethod.Put, Tag(inv, "t0"), alice);
+        // An existing tag still replays at the cap, and removing one frees a slot. Which adds lose the race is
+        // nondeterministic, so replay a tag whose add actually returned 201 and check a refused one was not stored.
+        var stored = Enumerable.Range(0, statuses.Length).First(i => statuses[i] == HttpStatusCode.Created);
+        var refused = Enumerable.Range(0, statuses.Length).First(i => statuses[i] == HttpStatusCode.Conflict);
+        CollectionAssert.Contains(await ListTags(client, inv, alice), $"t{stored}");
+        CollectionAssert.DoesNotContain(await ListTags(client, inv, alice), $"t{refused}");
+        using var replay = await Send(client, HttpMethod.Put, Tag(inv, $"t{stored}"), alice);
         Assert.IsTrue(replay.StatusCode is HttpStatusCode.OK);
-        using var free = await Send(client, HttpMethod.Delete, Tag(inv, "t0"), alice);
+        using var free = await Send(client, HttpMethod.Delete, Tag(inv, $"t{stored}"), alice);
         using var reuse = await Send(client, HttpMethod.Put, Tag(inv, "extra"), alice);
         Assert.AreEqual(HttpStatusCode.NoContent, free.StatusCode);
         Assert.AreEqual(HttpStatusCode.Created, reuse.StatusCode);
