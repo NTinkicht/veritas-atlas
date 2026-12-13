@@ -257,6 +257,54 @@ public sealed class TenantPublicationCommentTests
     }
 
     [TestMethod]
+    public async Task ConcurrentCommentsCannotExceedTheCapAndOneKeyStoresOneRowOverRealPostgres()
+    {
+        if (Database() is not { } cs) return;
+        await TenantInvestigationEvidenceItemTests.ResetAsync(cs);
+        using var factory = new ApiFactory(cs);
+        using var client = factory.CreateClient();
+        var id = await CreateDraftAsync(client, Token("synthetic-author", "operator", TenantA));
+
+        async Task<CommentAddResult> AddAsync(Guid key, string body, string author)
+        {
+            await using var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+            return await new EfTenantPublicationCommentStore(db, TimeProvider.System).AddAsync(TenantA, id, key, body, author, default);
+        }
+
+        // Conflicting edits on one idempotency key: the same body replays, a different body conflicts, one row exists.
+        var shared = Guid.NewGuid();
+        var same = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => AddAsync(shared, "same body", "rita")));
+        Assert.AreEqual(1, same.Count(r => r.Outcome == CommentAddOutcome.Created));
+        Assert.AreEqual(5, same.Count(r => r.Outcome == CommentAddOutcome.Replayed));
+        var differing = await AddAsync(shared, "different body", "rita");
+        Assert.AreEqual(CommentAddOutcome.KeyConflict, differing.Outcome);
+
+        // Fill to one below the cap, then race distinct comments: exactly one more is admitted.
+        await using (var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs)))
+        {
+            for (var i = 0; i < TenantPublicationCommentRules.MaxPerRevision - 2; i++)
+            {
+                db.TenantPublicationComments.Add(new TenantPublicationComment
+                {
+                    TenantId = TenantA, Id = Guid.NewGuid(), RevisionId = id, ClientKey = Guid.NewGuid(),
+                    AuthorSubject = "bulk", Body = $"bulk {i}", CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var race = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => AddAsync(Guid.NewGuid(), $"race {i}", "rita")));
+        Assert.AreEqual(1, race.Count(r => r.Outcome == CommentAddOutcome.Created));
+        Assert.AreEqual(5, race.Count(r => r.Outcome == CommentAddOutcome.LimitReached));
+
+        await using var check = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
+        Assert.AreEqual(TenantPublicationCommentRules.MaxPerRevision,
+            await check.TenantPublicationComments.CountAsync(x => x.RevisionId == id));
+        Assert.AreEqual(2, await AuditCountAsync(cs), "one audit event per stored comment written through the store");
+    }
+
+    [TestMethod]
     public async Task DatabaseRefusesCrossTenantMalformedAndMutatedCommentsOverRealPostgres()
     {
         if (Database() is not { } cs) return;
