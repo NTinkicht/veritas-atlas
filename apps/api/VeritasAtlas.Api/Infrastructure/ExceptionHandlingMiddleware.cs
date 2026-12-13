@@ -39,9 +39,10 @@ public sealed class ExceptionHandlingMiddleware
         {
             // Client went away; nothing to write.
         }
-        catch (Exception ex) when (!context.Response.HasStarted && DatabaseUnavailable.Is(ex))
+        catch (Exception ex) when (!context.Response.HasStarted
+            && (DatabaseUnavailable.Is(ex) || ex is DependencyUnavailableException))
         {
-            // VER-P0-19: a database outage is retryable, not an application bug.
+            // VER-P0-19: a database or other dependency outage is retryable, not an application bug.
             // The exception text (connection strings, hosts) is never echoed.
             context.Response.Headers.RetryAfter = RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var correlationId = context.Items.TryGetValue(CorrelationIdMiddleware.ItemKey, out var value) ? value?.ToString() : null;
