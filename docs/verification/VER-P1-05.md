@@ -24,7 +24,7 @@ Production code: `apps/api/VeritasAtlas.Api/Controllers/PublicPublicationsContro
 1. **No PDF format:** only JSON and HTML are produced, so "safe PDF" is not testable. Needs a product decision (PDF generation is out of scope of this record).
 2. **Digest is unsigned:** `Content-Digest` is delivered with the body, so it detects transport corruption but not an attacker who rewrites both. A detached signature is not implemented and not claimed.
 3. **Round-trip from the exported document alone:** no importer or renderer consumes the exported JSON, so a rebuild without the original database is not exercised; the test checks consistency between two endpoints only.
-4. **Draft export reproducibility:** the re-import test covers the public published export; the draft export (`TenantAnswerReportComposeController`) is covered for digest correctness only, not repeat-call identity.
+4. **Draft export reproducibility (closed by #549):** `TenantAnswerReportComposeEndpointTests.RepeatedDraftExportIsByteIdenticalAndAChangedClaimChangesTheDigest` issues the same draft export twice and asserts byte-identical bodies and identical `Content-Digest`; a one-word claim change (negative control) changes both. The validator is stubbed, so this proves the exporter's determinism, not the database path (the published export's re-import test covers that).
 4. **Mutation proof:** the added test was run green only; it was not run against a deliberately non-deterministic exporter.
 5. **Frontend:** export-link UI tests were not re-run or audited for this record.
 6. This record covers VER-P1-05 only; no other row is claimed.
