@@ -643,7 +643,7 @@ public sealed class EvidenceSearchTests
         }
     }
 
-    private static async Task<string> SeedAsync(VeritasAtlasDbContext db, Guid tenant, string key, string word, bool verify, string filler = "")
+    internal static async Task<string> SeedAsync(VeritasAtlasDbContext db, Guid tenant, string key, string word, bool verify, string filler = "")
     {
         var doc = $"<Legislation SchemaVersion=\"1\"><P1 id=\"s1\">Section {word}.{filler}</P1></Legislation>";
         var source = await new EfTenantSourceRegistry(db, TimeProvider.System)
