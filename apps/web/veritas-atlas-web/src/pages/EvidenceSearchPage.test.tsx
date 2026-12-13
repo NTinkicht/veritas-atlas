@@ -21,7 +21,8 @@ let server: Server;
 function classify(now: number): keyof typeof NUMERIC {
   if (!server.policyKnown) return "UNKNOWN";
   if (server.superseded) return "SUPERSEDED";
-  return now - RETRIEVED_AT >= MAX_AGE_MS ? "STALE" : "CURRENT";
+  // Mirrors SourceFreshness.cs: whole-second floor of the age, CURRENT while age <= max age (inclusive).
+  return Math.floor((now - RETRIEVED_AT) / 1000) <= MAX_AGE_MS / 1000 ? "CURRENT" : "STALE";
 }
 
 function json(body: unknown, status = 200): Response {
@@ -101,14 +102,14 @@ afterEach(() => {
 
 describe("query-time freshness badge across the max-age boundary (fake clock)", () => {
   it("re-searching after the clock crosses max age replaces Current with Stale and denies current styling", async () => {
-    vi.setSystemTime(RETRIEVED_AT + MAX_AGE_MS - 1);
+    vi.setSystemTime(RETRIEVED_AT + MAX_AGE_MS + 999);
     setup();
     fireEvent.change(screen.getByLabelText("Query"), { target: { value: "synthetic statute" } });
 
     await search(1);
     expectBadge("CURRENT", "Current", true);
 
-    vi.setSystemTime(RETRIEVED_AT + MAX_AGE_MS);
+    vi.setSystemTime(RETRIEVED_AT + MAX_AGE_MS + 1000);
     await search(2);
     expectBadge("STALE", "Stale", false);
     expect(within(screen.getByRole("list", { name: "Search results" })).queryByText("Current")).toBeNull();
@@ -116,7 +117,7 @@ describe("query-time freshness badge across the max-age boundary (fake clock)", 
     // The inspector shows the second request's evaluation instant, not the first one's.
     fireEvent.click(screen.getByRole("button", { name: "Inspect citation for ev1:synthetic/fresh-1" }));
     const inspector = screen.getByRole("region", { name: /citation/i });
-    expect(within(inspector).getByText(new Date(RETRIEVED_AT + MAX_AGE_MS).toISOString().replace(".000Z", "Z"))).toBeTruthy();
+    expect(within(inspector).getByText(new Date(RETRIEVED_AT + MAX_AGE_MS + 1000).toISOString().replace(".000Z", "Z"))).toBeTruthy();
   });
 
   it("a CURRENT freshness filter stops matching once the server reclassifies the record as stale", async () => {
@@ -154,7 +155,7 @@ describe("query-time freshness badge across the max-age boundary (fake clock)", 
   });
 
   it("never sends the browser clock or an evaluation instant to the server", async () => {
-    vi.setSystemTime(RETRIEVED_AT + MAX_AGE_MS + 1);
+    vi.setSystemTime(RETRIEVED_AT + MAX_AGE_MS + 1000);
     setup();
     fireEvent.change(screen.getByLabelText("Query"), { target: { value: "synthetic statute" } });
     await search(1);
