@@ -64,6 +64,7 @@ public sealed class EfEvidenceVerificationService : IEvidenceVerificationService
         var retrieval = await _db.TenantRawRetrievals.AsNoTracking()
             .SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Id == run.RawRetrievalId, cancellationToken);
         if (retrieval is null) return Refuse("retrieval_not_found");
+        if (retrieval.RawBytes is null) return Refuse("retrieval_purged");
         if (!Reproduces(retrieval, run, chunks, parentRef)) return Refuse("parse_not_reproducible");
 
         var attestations = await _db.TenantRetrievalAttestations.AsNoTracking()
@@ -93,7 +94,7 @@ public sealed class EfEvidenceVerificationService : IEvidenceVerificationService
             }
 
             var assessment = RawRetrievalProvenanceComposer.Compose(
-                retrieval.RawBytes, attested, claim, expected, verification);
+                retrieval.RawBytes!, attested, claim, expected, verification);
             var state = assessment.State with
             {
                 ParserName = run.ParserName,
@@ -182,7 +183,7 @@ public sealed class EfEvidenceVerificationService : IEvidenceVerificationService
         try
         {
             var output = UkLegislationParserV1.Parse(
-                retrieval.RawBytes, retrieval.FinalUri, uri.AbsolutePath.Trim('/'), retrieval.ContentSha256);
+                retrieval.RawBytes!, retrieval.FinalUri, uri.AbsolutePath.Trim('/'), retrieval.ContentSha256);
             if (!output.Succeeded || output.ParentEvidenceRef != parentRef
                 || output.Chunks.Count != chunks.Count)
                 return false;

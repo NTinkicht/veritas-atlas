@@ -1724,8 +1724,11 @@ namespace VeritasAtlas.Infrastructure.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("idempotency_key");
 
+                    b.Property<DateTime?>("PurgedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("purged_at_utc");
+
                     b.Property<byte[]>("RawBytes")
-                        .IsRequired()
                         .HasColumnType("bytea")
                         .HasColumnName("raw_bytes");
 
@@ -1752,15 +1755,17 @@ namespace VeritasAtlas.Infrastructure.Migrations
 
                     b.ToTable("tenant_raw_retrievals", null, t =>
                         {
-                            t.HasCheckConstraint("ck_tenant_raw_retrievals_byte_length_matches_bytes", "byte_length = octet_length(raw_bytes)");
+                            t.HasCheckConstraint("ck_tenant_raw_retrievals_byte_length_matches_bytes", "raw_bytes IS NULL OR byte_length = octet_length(raw_bytes)");
 
-                            t.HasCheckConstraint("ck_tenant_raw_retrievals_content_sha256_matches_bytes", "content_sha256 = encode(sha256(raw_bytes), 'hex')");
+                            t.HasCheckConstraint("ck_tenant_raw_retrievals_content_sha256_matches_bytes", "raw_bytes IS NULL OR content_sha256 = encode(sha256(raw_bytes), 'hex')");
 
                             t.HasCheckConstraint("ck_tenant_raw_retrievals_final_uri_not_blank", "length(btrim(final_uri)) > 0");
 
                             t.HasCheckConstraint("ck_tenant_raw_retrievals_idempotency_key_not_blank", "length(btrim(idempotency_key)) > 0");
 
                             t.HasCheckConstraint("ck_tenant_raw_retrievals_no_pre_parser_evidence_reference", "evidence_reference IS NULL");
+
+                            t.HasCheckConstraint("ck_tenant_raw_retrievals_purge_marker_matches_bytes", "(raw_bytes IS NULL) = (purged_at_utc IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_tenant_raw_retrievals_tenant_id_not_empty", "tenant_id <> '00000000-0000-0000-0000-000000000000'::uuid");
                         });

@@ -89,6 +89,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IPublicationEvidenceRevalidator>()));
         services.AddScoped<ITenantInvestigationStore, EfTenantInvestigationStore>();
         services.AddScoped<ITenantRetentionRecordStore, EfTenantRetentionRecordStore>();
+        services.AddScoped<ITenantRawRetrievalPurgeStore, EfTenantRawRetrievalPurgeStore>();
         services.AddScoped<ITenantInvestigationEvidenceStore, EfTenantInvestigationEvidenceStore>();
         services.AddScoped<ITenantInvestigationAnnotationStore, EfTenantInvestigationAnnotationStore>();
         services.AddScoped<ITenantInvestigationBookmarkStore, EfTenantInvestigationBookmarkStore>();
