@@ -22,7 +22,7 @@ All files are under `tests/VeritasAtlas.Api.Tests/`. "PG" tests run only when `V
 
 1. **Notification de-duplication (not implemented):** no notifications are produced, so this required category has nothing to test. It needs a product decision (channel, recipients, delivery guarantees) and an implementing slice before this row can be VERIFIED.
 2. **Frontend:** `PublicationCommentsPanel.test.tsx`, `PublicationDecisionsPanel.test.tsx` and the dispute/assignment client tests exist but were not re-run or audited for this record.
-3. **Mutation proof:** the added concurrency test was run green; it was not re-run against a build with the advisory lock removed. The sequential positive controls and the lock comment in the store identify the lock as the mechanism.
+3. **Closed by #555** (was: mutation proof missing). At `a356028`, removing the `pg_advisory_xact_lock` call from `EfTenantPublicationCommentStore.AddAsync` left `ConcurrentCommentsCannotExceedTheCapAndOneKeyStoresOneRowOverRealPostgres` green in 3 of 3 runs: the racers never interleaved, so the test did not detect the race. The test now injects a gated `TimeProvider` (`RacerGateClock`), read by the store after its existence and cap checks and before its write, that holds each arriving racer until all six arrive or 2 s pass, and asserts only one racer per phase reaches the write step. Against the lock-removed mutant it now fails (1 failed: `23505` duplicate client key in the same-key phase); with the lock the `TenantPublicationCommentTests` class passes 6/6 in 3 of 3 runs, 0 skipped, over real PostgreSQL 16.
 4. This record covers VER-P1-02 only; no other row is claimed.
 
 ## Commands run

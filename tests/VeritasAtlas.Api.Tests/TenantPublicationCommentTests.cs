@@ -265,15 +265,18 @@ public sealed class TenantPublicationCommentTests
         using var client = factory.CreateClient();
         var id = await CreateDraftAsync(client, Token("synthetic-author", "operator", TenantA));
 
-        async Task<CommentAddResult> AddAsync(Guid key, string body, string author)
+        async Task<CommentAddResult> AddAsync(Guid key, string body, string author, TimeProvider? clock = null)
         {
             await using var db = new VeritasAtlasDbContext(TenantInvestigationEvidenceItemTests.Options(cs));
-            return await new EfTenantPublicationCommentStore(db, TimeProvider.System).AddAsync(TenantA, id, key, body, author, default);
+            return await new EfTenantPublicationCommentStore(db, clock ?? TimeProvider.System).AddAsync(TenantA, id, key, body, author, default);
         }
 
         // Conflicting edits on one idempotency key: the same body replays, a different body conflicts, one row exists.
+        // The gated clock holds every racer that passed the existence and cap checks until all six have, so without
+        // the per-(tenant, revision) advisory lock all six would insert (mutation-checked, #555).
         var shared = Guid.NewGuid();
-        var same = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => AddAsync(shared, "same body", "rita")));
+        var sameGate = new RacerGateClock(6);
+        var same = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => AddAsync(shared, "same body", "rita", sameGate))));
         Assert.AreEqual(1, same.Count(r => r.Outcome == CommentAddOutcome.Created));
         Assert.AreEqual(5, same.Count(r => r.Outcome == CommentAddOutcome.Replayed));
         var differing = await AddAsync(shared, "different body", "rita");
@@ -294,7 +297,8 @@ public sealed class TenantPublicationCommentTests
             await db.SaveChangesAsync();
         }
 
-        var race = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => AddAsync(Guid.NewGuid(), $"race {i}", "rita")));
+        var raceGate = new RacerGateClock(6);
+        var race = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => Task.Run(() => AddAsync(Guid.NewGuid(), $"race {i}", "rita", raceGate))));
         Assert.AreEqual(1, race.Count(r => r.Outcome == CommentAddOutcome.Created));
         Assert.AreEqual(5, race.Count(r => r.Outcome == CommentAddOutcome.LimitReached));
 
@@ -302,6 +306,28 @@ public sealed class TenantPublicationCommentTests
         Assert.AreEqual(TenantPublicationCommentRules.MaxPerRevision,
             await check.TenantPublicationComments.CountAsync(x => x.RevisionId == id));
         Assert.AreEqual(2, await AuditCountAsync(cs), "one audit event per stored comment written through the store");
+        Assert.AreEqual(1, sameGate.Arrivals, "only the lock holder reaches the write step for one key");
+        Assert.AreEqual(1, raceGate.Arrivals, "only one racer reaches the write step at cap - 1");
+    }
+
+    /// <summary>
+    /// The store reads the clock after its existence and cap checks and before it writes. Each caller that gets
+    /// there waits until <paramref name="racers"/> callers have arrived or a short timeout passes, so racers that are
+    /// not serialized by the store all pass the checks before any of them commits.
+    /// </summary>
+    private sealed class RacerGateClock(int racers) : TimeProvider
+    {
+        private readonly ManualResetEventSlim _allArrived = new(false);
+        private int _arrivals;
+
+        public int Arrivals => Volatile.Read(ref _arrivals);
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (Interlocked.Increment(ref _arrivals) >= racers) _allArrived.Set();
+            _allArrived.Wait(TimeSpan.FromSeconds(2));
+            return System.GetUtcNow();
+        }
     }
 
     [TestMethod]
