@@ -42,7 +42,8 @@ public sealed class EfEvidenceParseService : IEvidenceParseService
 
         var retrieval = await _db.TenantRawRetrievals.AsNoTracking()
             .SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Id == rawRetrievalId, cancellationToken);
-        if (retrieval is null)
+        // A purged retrieval (retention purge, VER-P0-18) has no bytes left to parse: fail closed as not found.
+        if (retrieval is null || retrieval.RawBytes is null)
             return new EvidenceParseResult(EvidenceParseOutcome.RetrievalNotFound, null, null, 0);
 
         var runKey = RunKeyFor(rawRetrievalId);
@@ -120,7 +121,7 @@ public sealed class EfEvidenceParseService : IEvidenceParseService
         try
         {
             var output = UkLegislationParserV1.Parse(
-                retrieval.RawBytes, retrieval.FinalUri, uri.AbsolutePath.Trim('/'), retrieval.ContentSha256);
+                retrieval.RawBytes!, retrieval.FinalUri, uri.AbsolutePath.Trim('/'), retrieval.ContentSha256);
             if (output.Succeeded && output.Chunks.Any(c => c.ElementId.Length > MaxElementIdLength))
                 return Failed(ParserFailure.Malformed, "element_id_too_long");
             return (output, output.Reason);

@@ -17,7 +17,11 @@ public sealed class TenantRawRetrieval
 
     public string FinalUri { get; set; } = string.Empty;
 
-    public byte[] RawBytes { get; set; } = Array.Empty<byte>();
+    /// <summary>The retrieved bytes; NULL only after an audited purge (<see cref="PurgedAtUtc"/> is then set).</summary>
+    public byte[]? RawBytes { get; set; }
+
+    /// <summary>Set exactly once by the retention purge; the digest, length and provenance rows are kept.</summary>
+    public DateTime? PurgedAtUtc { get; set; }
 
     public string ContentSha256 { get; set; } = string.Empty;
 

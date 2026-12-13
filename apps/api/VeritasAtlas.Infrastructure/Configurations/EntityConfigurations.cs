@@ -892,10 +892,13 @@ public sealed class TenantRawRetrievalConfiguration : IEntityTypeConfiguration<V
                 "length(btrim(final_uri)) > 0");
             table.HasCheckConstraint(
                 "ck_tenant_raw_retrievals_content_sha256_matches_bytes",
-                "content_sha256 = encode(sha256(raw_bytes), 'hex')");
+                "raw_bytes IS NULL OR content_sha256 = encode(sha256(raw_bytes), 'hex')");
             table.HasCheckConstraint(
                 "ck_tenant_raw_retrievals_byte_length_matches_bytes",
-                "byte_length = octet_length(raw_bytes)");
+                "raw_bytes IS NULL OR byte_length = octet_length(raw_bytes)");
+            table.HasCheckConstraint(
+                "ck_tenant_raw_retrievals_purge_marker_matches_bytes",
+                "(raw_bytes IS NULL) = (purged_at_utc IS NOT NULL)");
             table.HasCheckConstraint(
                 "ck_tenant_raw_retrievals_no_pre_parser_evidence_reference",
                 "evidence_reference IS NULL");
@@ -915,7 +918,8 @@ public sealed class TenantRawRetrievalConfiguration : IEntityTypeConfiguration<V
             .HasColumnName("final_uri")
             .HasMaxLength(VeritasAtlas.Application.Interfaces.TenantRawRetrievalLimits.MaxFinalUriLength)
             .IsRequired();
-        builder.Property(x => x.RawBytes).HasColumnName("raw_bytes").HasColumnType("bytea").IsRequired();
+        builder.Property(x => x.RawBytes).HasColumnName("raw_bytes").HasColumnType("bytea");
+        builder.Property(x => x.PurgedAtUtc).HasColumnName("purged_at_utc");
         builder.Property(x => x.ContentSha256)
             .HasColumnName("content_sha256")
             .HasMaxLength(64)

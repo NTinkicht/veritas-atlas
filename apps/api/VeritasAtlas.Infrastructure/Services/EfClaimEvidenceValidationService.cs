@@ -79,7 +79,8 @@ public sealed class EfClaimEvidenceValidationService : IClaimEvidenceValidationS
         if (!string.Equals(attestation, "authenticated", StringComparison.Ordinal))
             return Reject(evidenceRef, ClaimEvidenceCodes.ProvenanceIncomplete);
 
-        if (!RawContentDigest.Verify(row.RawBytes, row.ContentSha256).Matches)
+        // A purged retrieval keeps its digest but no bytes: the digest cannot be re-verified, so fail closed.
+        if (row.RawBytes is null || !RawContentDigest.Verify(row.RawBytes, row.ContentSha256).Matches)
             return Reject(evidenceRef, ClaimEvidenceCodes.DigestMismatch);
 
         if (citation.ScopeSourceEntryId is { } scope && scope != row.SourceEntryId)
