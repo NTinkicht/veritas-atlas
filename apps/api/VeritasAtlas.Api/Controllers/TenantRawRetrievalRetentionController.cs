@@ -24,11 +24,13 @@ public sealed class TenantRawRetrievalRetentionController : ControllerBase
     private readonly ITenantRetrievalAttestationLedger _attestations;
     private readonly ITenantParseRunLedger _runs;
     private readonly ITenantRetentionRecordStore _records;
+    private readonly ITenantRawRetrievalPurgeStore _purges;
 
     public TenantRawRetrievalRetentionController(
         ITenantRawRetrievalLedger retrievals, ITenantRetrievalAttestationLedger attestations, ITenantParseRunLedger runs,
-        ITenantRetentionRecordStore records)
+        ITenantRetentionRecordStore records, ITenantRawRetrievalPurgeStore purges)
     {
+        _purges = purges;
         _retrievals = retrievals;
         _attestations = attestations;
         _runs = runs;
@@ -110,6 +112,43 @@ public sealed class TenantRawRetrievalRetentionController : ControllerBase
             record?.Version ?? 0, record?.LegalHold ?? false, record?.RetainUntilUtc));
     }
 
+    /// <summary>
+    /// VER-P0-18 gap 1 slice 2 (#559): the only route to <see cref="ITenantRawRetrievalPurgeStore"/>. Same admin/tenant/subject
+    /// gate as the other retention routes (refused with 403 before the store is touched). The store re-reads server-side
+    /// facts and consults <see cref="RetentionDeletionGate"/>; a denial, an earlier purge under another operation id or a
+    /// rolled-back write answers 409 and leaves the bytes and the audit trail unchanged. The response carries no bytes,
+    /// idempotency keys or <c>ev1:</c> references.
+    /// </summary>
+    [HttpPost("purge")]
+    public async Task<IActionResult> Purge(Guid id, [FromBody] PurgeRequest? request, CancellationToken cancellationToken)
+    {
+        if (Gate(out var tenantId, out var actor) is { } refused) return refused;
+        if (request?.OperationId is not { } operationId
+            || string.IsNullOrWhiteSpace(operationId)
+            || operationId.Length > MaxPurgeOperationIdLength
+            || operationId.Any(char.IsControl))
+            return Error(StatusCodes.Status400BadRequest, "purge_invalid",
+                "A printable operationId of at most 100 characters is required.");
+        if (id == Guid.Empty)
+            return Error(StatusCodes.Status404NotFound, "retrieval_not_found", "The raw retrieval was not found.");
+
+        var result = await _purges.PurgeAsync(tenantId, id, operationId, actor, cancellationToken);
+        return result.Outcome switch
+        {
+            RawRetrievalPurgeOutcome.Purged => Ok(new PurgeResponse("purged", false, null)),
+            RawRetrievalPurgeOutcome.Replayed => Ok(new PurgeResponse("purged", true, null)),
+            RawRetrievalPurgeOutcome.Denied => StatusCode(StatusCodes.Status409Conflict,
+                new PurgeResponse("denied", false, result.DenialCode ?? "retention_denied")),
+            RawRetrievalPurgeOutcome.AlreadyPurged => Error(StatusCodes.Status409Conflict,
+                "already_purged", "The raw retrieval was already purged under a different operation."),
+            RawRetrievalPurgeOutcome.Conflict => Error(StatusCodes.Status409Conflict,
+                "purge_conflict", "The purge could not be completed and nothing changed; retry."),
+            _ => Error(StatusCodes.Status404NotFound, "retrieval_not_found", "The raw retrieval was not found.")
+        };
+    }
+
+    private const int MaxPurgeOperationIdLength = 100;
+
     private IActionResult? Gate(out Guid tenantId, out string actor)
     {
         tenantId = Guid.Empty;
@@ -153,3 +192,9 @@ public sealed record RetentionHistoryEntry(
     int Version, bool LegalHold, DateTime? RetainUntilUtc, string ActorSubject, DateTime CreatedAtUtc);
 
 public sealed record RetentionRecordResponse(int Version, bool LegalHold, DateTime? RetainUntilUtc, bool Appended);
+
+/// <summary>Body of the purge POST; the operation id makes a retried request idempotent.</summary>
+public sealed record PurgeRequest(string? OperationId);
+
+/// <summary>Purge verdict: <c>purged</c> (with <c>replayed</c> when the same operation already did it) or <c>denied</c> with the gate's denial code.</summary>
+public sealed record PurgeResponse(string Outcome, bool Replayed, string? DenialCode);
