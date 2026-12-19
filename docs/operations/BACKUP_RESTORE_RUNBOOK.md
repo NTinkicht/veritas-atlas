@@ -25,6 +25,18 @@ Scope: the Veritas Atlas PostgreSQL database. Backup scheduling and storage are 
 
 The automated drill is `BackupRestoreDrillTests` in `tests/VeritasAtlas.Api.Tests`. Run it with `VERITAS_TEST_POSTGRES` pointing at a disposable PostgreSQL (the role needs `CREATEDB`) and `pg_dump`/`pg_restore` on `PATH`; it creates and drops its own `*_drill_src` and `*_drill_restored` databases.
 
+## Applying forward migrations
+
+Migrations are forward-only (no down migrations). Apply them to a database that has a verified backup (Backup and Verification above), never to a restore you have not verified.
+
+1. **Classify the pending migrations.** A migration that only creates new tables, indexes on new tables and constraints between new tables takes no lock that blocks readers of existing tables and rewrites nothing (proved over the workspace and publication growth windows by `GrowthMigrationLockTests.GrowthWindowAppliesUnderALiveReaderWithoutRewritingExistingTables`). A migration that issues `ALTER TABLE` on an existing table (for example `SavedSearchVersions`, `RawRetrievalPurge`) takes a brief `ACCESS EXCLUSIVE` lock and queues behind any open reader transaction, and new readers then queue behind it.
+2. **Never wait unbounded for that lock.** Run the migration with a short session `lock_timeout` (for example `PGOPTIONS='-c lock_timeout=5s'` or `Options=-c lock_timeout=5s` in the connection string). When the lock cannot be taken the migration fails with SQLSTATE `55P03`, stays pending and changes nothing (`GrowthMigrationLockTests.ControlAnAlterOfAnExistingTableIsBlockedByTheSameReaderAndAppliesAfterIt`).
+3. **Retry a bounded number of times.** On `55P03` wait for the long-running readers to finish (inspect `pg_stat_activity` for `idle in transaction` sessions), then retry, at most 5 attempts spaced at least 30 seconds apart. If it still fails, stop and schedule a maintenance window; do not raise `lock_timeout`, terminate other sessions or edit `__EFMigrationsHistory`.
+4. **Verify after applying.** Run the Verification checks above against the migrated database; `GetPendingMigrations()` must be empty and the guard triggers present.
+5. **If a step fails after committing damage,** follow Rollback below: restore the last verified backup into a new database (`ForwardMigrationRollbackDrillTests`).
+
+Out of scope here: timing a migration over production-sized data. That needs a production-like copy and is an operations decision.
+
 ## Rollback
 
 If verification fails, discard the restored database and keep serving from the source; do not patch the restored copy. If a forward migration must be rolled back, restore the last verified backup into a new database, verify it as above, then repoint the application.
