@@ -251,9 +251,9 @@ public sealed class TenantRawRetrievalPurgeStoreTests
         Assert.IsNotNull((await ReadAsync(cs, target)).Bytes);
     }
 
-    private sealed record Row(byte[]? Bytes, DateTime? PurgedAt, string Sha, long Length);
+    internal sealed record Row(byte[]? Bytes, DateTime? PurgedAt, string Sha, long Length);
 
-    private static async Task<Row> ReadAsync(string cs, Guid id)
+    internal static async Task<Row> ReadAsync(string cs, Guid id)
     {
         await using var conn = new NpgsqlConnection(cs);
         await conn.OpenAsync();
@@ -265,7 +265,7 @@ public sealed class TenantRawRetrievalPurgeStoreTests
         return new(r.IsDBNull(0) ? null : (byte[])r[0], r.IsDBNull(1) ? null : r.GetDateTime(1), r.GetString(2), r.GetInt64(3));
     }
 
-    private static async Task<long> PurgedAuditCountAsync(string cs)
+    internal static async Task<long> PurgedAuditCountAsync(string cs)
     {
         await using var conn = new NpgsqlConnection(cs);
         await conn.OpenAsync();
@@ -273,7 +273,7 @@ public sealed class TenantRawRetrievalPurgeStoreTests
         return (long)(await cmd.ExecuteScalarAsync())!;
     }
 
-    private static async Task<Guid> SeedAsync(
+    internal static async Task<Guid> SeedAsync(
         VeritasAtlasDbContext db, Guid tenant, string key, bool attest, DateTime? window, bool legalHold = false)
     {
         var at = new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);
@@ -320,10 +320,10 @@ public sealed class TenantRawRetrievalPurgeStoreTests
         return builder.ConnectionString;
     }
 
-    private static DbContextOptions<VeritasAtlasDbContext> Options(string connectionString) =>
+    internal static DbContextOptions<VeritasAtlasDbContext> Options(string connectionString) =>
         new DbContextOptionsBuilder<VeritasAtlasDbContext>().UseNpgsql(connectionString).Options;
 
-    private static async Task ResetAsync(string connectionString)
+    internal static async Task ResetAsync(string connectionString)
     {
         await using var db = new VeritasAtlasDbContext(Options(connectionString));
         await db.Database.EnsureDeletedAsync();

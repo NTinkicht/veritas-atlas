@@ -349,6 +349,7 @@ public sealed class AuthorizationMatrixTests
         "POST api/v1/tenant-publication-revisions/{id:guid}/disputes/{disputeId:guid}/resolve | denied: operator,analyst,admin,intruder",
         "POST api/v1/tenant-publication-revisions/{id:guid}/transitions | denied: admin,intruder",
         "POST api/v1/tenant-raw-retrievals/{id:guid}/parses | denied: operator,analyst,reviewer,publisher,intruder",
+        "POST api/v1/tenant-raw-retrievals/{id:guid}/purge | denied: operator,analyst,reviewer,publisher,intruder",
         "GET api/v1/tenant-raw-retrievals/{id:guid}/parses | denied: operator,analyst,reviewer,publisher,intruder",
         "GET api/v1/tenant-raw-retrievals/{id:guid}/attestations | denied: operator,analyst,reviewer,publisher,intruder",
         "GET api/v1/tenant-raw-retrievals/{id:guid}/retention-eligibility | denied: operator,analyst,reviewer,publisher,intruder",
